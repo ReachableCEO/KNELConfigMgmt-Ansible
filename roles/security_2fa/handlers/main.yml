@@ -1,0 +1,17 @@
+---
+- name: Validate and restart sshd (2fa)
+  ansible.builtin.command: sshd -t
+  changed_when: false
+  failed_when: false
+  notify: Restart sshd (2fa)
+
+- name: Restart sshd (2fa)
+  ansible.builtin.systemd:
+    name: sshd
+    state: restarted
+
+- name: Restart webmin (2fa)
+  ansible.builtin.systemd:
+    name: webmin
+    state: restarted
+  failed_when: false
