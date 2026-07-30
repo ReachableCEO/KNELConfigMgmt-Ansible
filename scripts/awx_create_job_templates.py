@@ -10,18 +10,32 @@ It will:
   4. Create the inventory source (auto-syncs hosts from inventory/hosts.yml)
 
 Usage:
+  export AWX_PASSWORD='...'
   python3 awx_create_job_templates.py
+
+Configuration (environment variables):
+  AWX_URL       AWX API base URL (default: http://100.91.39.53/api/v2)
+  AWX_USER      AWX admin username   (default: admin)
+  AWX_PASSWORD  AWX admin password   (REQUIRED - never committed to the repo)
+  AWX_PROJECT_ID, AWX_INVENTORY_ID, AWX_SCM_CRED_ID,
+  AWX_MACHINE_CRED_ID, AWX_ORG_ID  resource IDs (sensible defaults below)
 """
 
+import os
 import urllib.request, urllib.parse, json, base64, time, sys
 
-API = "http://100.91.39.53/api/v2"
-AUTH = base64.b64encode(b"***REMOVED***").decode()
-PROJECT_ID = 10
-INVENTORY_ID = 2
-SCM_CRED_ID = 3
-MACHINE_CRED_ID = 4
-ORG_ID = 1
+API = os.environ.get("AWX_URL", "http://100.91.39.53/api/v2")
+_AWX_USER = os.environ.get("AWX_USER", "admin")
+_AWX_PASS = os.environ.get("AWX_PASSWORD")
+if not _AWX_PASS:
+    sys.exit("ERROR: AWX_PASSWORD environment variable is not set. "
+             "Refusing to run — no credentials are stored in this repo.")
+AUTH = base64.b64encode(f"{_AWX_USER}:{_AWX_PASS}".encode()).decode()
+PROJECT_ID = int(os.environ.get("AWX_PROJECT_ID", "10"))
+INVENTORY_ID = int(os.environ.get("AWX_INVENTORY_ID", "2"))
+SCM_CRED_ID = int(os.environ.get("AWX_SCM_CRED_ID", "3"))
+MACHINE_CRED_ID = int(os.environ.get("AWX_MACHINE_CRED_ID", "4"))
+ORG_ID = int(os.environ.get("AWX_ORG_ID", "1"))
 
 def awx_req(method, endpoint, data=None):
     url = f"{API}/{endpoint}"
@@ -144,7 +158,7 @@ print("ALL DONE - AWX is ready!")
 print("=" * 60)
 print("""
 AWX URL: http://tsys-awx.knel.net (or http://100.91.39.53)
-Login:   admin
+Login:   $AWX_USER (password supplied via $AWX_PASSWORD env var)
 
 Resources created:
   Credentials:
