@@ -14,17 +14,21 @@ Usage:
   python3 awx_create_job_templates.py
 
 Configuration (environment variables):
-  AWX_URL       AWX API base URL (default: http://100.91.39.53/api/v2)
+  AWX_URL       AWX API base URL (default: https://tsys-awx.knel.net/api/v2)
   AWX_USER      AWX admin username   (default: admin)
   AWX_PASSWORD  AWX admin password   (REQUIRED - never committed to the repo)
   AWX_PROJECT_ID, AWX_INVENTORY_ID, AWX_SCM_CRED_ID,
   AWX_MACHINE_CRED_ID, AWX_ORG_ID  resource IDs (sensible defaults below)
+  AWX_VERIFY_TLS  "false" to skip TLS verification (for self-signed certs).
+                  Default: verify against the system trust store.
+  AWX_CA_BUNDLE   Path to a CA bundle file (e.g. internal CA) to verify against.
 """
 
 import os
+import ssl
 import urllib.request, urllib.parse, json, base64, time, sys
 
-API = os.environ.get("AWX_URL", "http://100.91.39.53/api/v2")
+API = os.environ.get("AWX_URL", "https://tsys-awx.knel.net/api/v2")
 _AWX_USER = os.environ.get("AWX_USER", "admin")
 _AWX_PASS = os.environ.get("AWX_PASSWORD")
 if not _AWX_PASS:
@@ -37,6 +41,16 @@ SCM_CRED_ID = int(os.environ.get("AWX_SCM_CRED_ID", "3"))
 MACHINE_CRED_ID = int(os.environ.get("AWX_MACHINE_CRED_ID", "4"))
 ORG_ID = int(os.environ.get("AWX_ORG_ID", "1"))
 
+# TLS verification context. With a self-signed cert (until the internal CA
+# bundle is distributed), set AWX_VERIFY_TLS=false. With an internal CA, point
+# AWX_CA_BUNDLE at it and leave verification enabled.
+if os.environ.get("AWX_VERIFY_TLS", "true").lower() == "false":
+    _SSL_CONTEXT = ssl._create_unverified_context()
+elif os.environ.get("AWX_CA_BUNDLE"):
+    _SSL_CONTEXT = ssl.create_default_context(cafile=os.environ["AWX_CA_BUNDLE"])
+else:
+    _SSL_CONTEXT = None  # use urllib's default (system trust store)
+
 def awx_req(method, endpoint, data=None):
     url = f"{API}/{endpoint}"
     body = json.dumps(data).encode() if data else None
@@ -44,7 +58,7 @@ def awx_req(method, endpoint, data=None):
     req.add_header("Authorization", f"Basic {AUTH}")
     req.add_header("Content-Type", "application/json")
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=30, context=_SSL_CONTEXT) as resp:
             raw = resp.read()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
@@ -157,8 +171,10 @@ print("\n" + "=" * 60)
 print("ALL DONE - AWX is ready!")
 print("=" * 60)
 print("""
-AWX URL: http://tsys-awx.knel.net (or http://100.91.39.53)
+AWX URL: https://tsys-awx.knel.net (or https://100.91.39.53)
 Login:   $AWX_USER (password supplied via $AWX_PASSWORD env var)
+Note:    Self-signed cert for now — set AWX_VERIFY_TLS=false until the
+         internal CA bundle is distributed (then use AWX_CA_BUNDLE).
 
 Resources created:
   Credentials:
