@@ -5,18 +5,22 @@
 if [ -x /usr/bin/dpkg-query ]; then
   DATE=$(date +%s)
   FILE=/var/cache/librenms/agent-local-dpkg
-  
+
   [ -d /var/cache/librenms ] || mkdir -p /var/cache/librenms
-  
-  if [ ! -e $FILE ]; then
-    dpkg-query -W --showformat='${Status} ${Package} ${Version} ${Architecture} ${Installed-Size}\n'|grep " installed "|cut -d\  -f4- > $FILE
+
+  refresh() {
+    dpkg-query -W --showformat='${Status} ${Package} ${Version} ${Architecture} ${Installed-Size}\n' \
+      | grep " installed " | cut -d\  -f4- > "$FILE"
+  }
+
+  if [ ! -e "$FILE" ]; then
+    refresh
   fi
-  FILEMTIME=$(stat -c %Y $FILE)
-  FILEAGE=$(($DATE-$FILEMTIME))
-  if [ $FILEAGE -gt 1800 ]; then
-    dpkg-query -W --showformat='${Status} ${Package} ${Version} ${Architecture} ${Installed-Size}\n'|grep " installed "|cut -d\  -f4- > $FILE
+  FILEMTIME=$(stat -c %Y "$FILE")
+  FILEAGE=$((DATE - FILEMTIME))
+  if [ "$FILEAGE" -gt 1800 ]; then
+    refresh
   fi
   echo "<<<dpkg>>>"
-  cat $FILE
+  cat "$FILE"
 fi
-

@@ -1,3 +1,5 @@
+> Lane index + ops status: https://community.turnsys.com/t/297 — env map: https://community.turnsys.com/t/331
+
 # KNELIAC Basis Analysis: KNELServerBuild → KNELIAC, and PFVCluster netinfra relocation (Redmine #472)
 
 Date: 2026-08-28. Sources inspected read-only: `KNEL/KNELServerBuild`, `KNEL/KNELIAC`, `PFVCluster/netinfra` (+ targeted greps elsewhere in PFVCluster).

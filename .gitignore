@@ -1,14 +1,8 @@
-# Ansible / AWX local artifacts
-.fact_cache/
-.venv/
-*.retry
-*.log
-
-# Python
-__pycache__/
-*.pyc
-
-# Editor / OS
-.DS_Store
-*.swp
-*~
+*.key
+*.pem
+*.creds
+.env
+.env.*
+!.env.example
+*.tmp
+vault-password*

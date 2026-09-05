@@ -1,3 +1,5 @@
+> Lane index + ops status: https://community.turnsys.com/t/297 — env map: https://community.turnsys.com/t/331
+
 # KNELIAC Basis — Executive Summary
 
 **Question:** How does legacy `KNELServerBuild` (bash) become `KNELIAC` (Ansible), and how does the PFVCluster netinfra dns/dhcp/ntp code (Redmine #472) move into KNELIAC?
