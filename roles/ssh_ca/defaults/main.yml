@@ -1,0 +1,6 @@
+---
+# ssh_ca role defaults [#385]
+ssh_ca_key_src: fleet_user_ca.pub          # role file (public key only)
+ssh_ca_key_dest: /etc/ssh/fleet_user_ca.pub
+ssh_ca_dropin: /etc/ssh/sshd_config.d/99-fleet-ca.conf
+ssh_ca_trusted_line: "TrustedUserCAKeys /etc/ssh/fleet_user_ca.pub"
