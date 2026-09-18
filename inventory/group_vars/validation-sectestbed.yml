@@ -21,9 +21,10 @@ os_hardening_sysctl_tcp_syncookies: 1
 os_hardening_ssh_service_name: ssh
 os_hardening_ssh_permit_root_login: "prohibit-password"
 os_hardening_ssh_password_authentication: null
-os_hardening_ssh_max_auth_tries: 4
+os_hardening_ssh_max_auth_tries: 2
 os_hardening_ssh_login_grace_time: 30
 os_hardening_ssh_client_alive_interval: 300
 os_hardening_ssh_client_alive_count_max: 2
 os_hardening_ssh_allow_tcp_forwarding: false
+os_hardening_ssh_allow_agent_forwarding: false
 os_hardening_ssh_banner: ""

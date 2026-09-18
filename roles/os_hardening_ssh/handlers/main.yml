@@ -3,12 +3,16 @@
 # fails the playbook fails loudly and the reload handler below never runs,
 # so a broken sshd config never takes effect. (The already-established SSH
 # session survives; fix or remove the drop-in before restarting sshd.)
+# Both handlers listen on the alias the tasks notify ("Validate and reload
+# sshd"); listeners fire in definition order, so validate always runs first.
 - name: Validate sshd configuration
   ansible.builtin.command: sshd -t
   changed_when: false
+  listen: ["Validate and reload sshd"]
   notify: Reload sshd
 
 - name: Reload sshd
   ansible.builtin.systemd:
     name: "{{ os_hardening_ssh_service_name }}"
     state: reloaded
+  listen: ["Validate and reload sshd"]

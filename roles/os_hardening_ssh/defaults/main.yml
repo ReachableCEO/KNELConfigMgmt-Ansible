@@ -24,10 +24,10 @@ os_hardening_ssh_permit_root_login: "prohibit-password"
 os_hardening_ssh_password_authentication: null
 
 # Brute-force and session knobs.
-# NOTE the precedence rule above: this MaxAuthTries 4 WINS over the 2 set by
-# roles/security_ssh's fleet sshd_config — lower it to 2 if you want the
-# stricter value on hosts that also run security_ssh.
-os_hardening_ssh_max_auth_tries: 4
+# Matches the fleet value owned by roles/security_ssh (sshd_config sets 2):
+# the drop-in WINS over sshd_config, so anything looser here would weaken
+# the deployed baseline. Raise only with a documented reason.
+os_hardening_ssh_max_auth_tries: 2
 os_hardening_ssh_login_grace_time: 30
 os_hardening_ssh_client_alive_interval: 300   # idle probe every 5 min
 os_hardening_ssh_client_alive_count_max: 2    # ~10 min idle, then disconnect
@@ -35,6 +35,11 @@ os_hardening_ssh_client_alive_count_max: 2    # ~10 min idle, then disconnect
 # TCP forwarding — default no (SOCKS tunnels off). Flip true only where a
 # documented operational need exists (port-forward style admin access).
 os_hardening_ssh_allow_tcp_forwarding: false
+
+# Agent forwarding — default no (matches OpenSSH's own default; an agent
+# socket on a remote host is a credential-exposure surface). Flip true only
+# for documented jump-host workflows.
+os_hardening_ssh_allow_agent_forwarding: false
 
 # Login banner — "" = emit NO Banner directive, so the host default applies
 # (e.g. the fleet issue.net banner from roles/security_ssh). Set a path to

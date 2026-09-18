@@ -19,7 +19,7 @@ LogLevel VERBOSE
 ClientAliveInterval {{ os_hardening_ssh_client_alive_interval }}
 ClientAliveCountMax {{ os_hardening_ssh_client_alive_count_max }}
 X11Forwarding no
-AllowAgentForwarding no
+AllowAgentForwarding {{ 'yes' if os_hardening_ssh_allow_agent_forwarding | bool else 'no' }}
 AllowTcpForwarding {{ 'yes' if os_hardening_ssh_allow_tcp_forwarding | bool else 'no' }}
 {% if os_hardening_ssh_banner | length > 0 %}
 Banner {{ os_hardening_ssh_banner }}

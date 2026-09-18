@@ -123,14 +123,22 @@ baseline (serial: one host at a time; non-Debian hosts skip cleanly via an
 | `os_hardening_ssh` | `/etc/ssh/sshd_config.d/60-hardening.conf`: PermitRootLogin prohibit-password, pubkey yes, MaxAuthTries 4, LoginGraceTime 30, idle timeouts, X11/agent forwarding off, TCP forwarding off (overridable), PAM yes, VERBOSE logging, modern Ciphers/MACs/Kex. Config is validated with `sshd -t` BEFORE sshd is reloaded — a broken config never takes effect |
 
 Every knob is a role default in `roles/os_hardening_*/defaults/main.yml`
-(comments say what flips each one). Phase toggles: `run_os_hardening_common`
-/ `run_os_hardening_ssh` in `inventory/group_vars/all.yml`.
+(comments say what flips each one). Phase toggles:
+`run_os_hardening_common` / `run_os_hardening_ssh` in
+`inventory/group_vars/all.yml` are **false fleet-wide by default** — the
+sysctl drop-in ships `ip_forward=0` / `rp_filter=1` with no routing-group
+overrides in the repo yet, so an all-hosts run would sever forwarding on
+`tailscale-router`, the PVE hypervisors and the k8s nodes. **Follow-up
+(tracked on ticket #986):** add routing/forwarding group overrides
+(e.g. `os_hardening_sysctl_ip_forward: 1` for netinfra + router groups),
+soak the playbook on `validation-sectestbed`, then flip the toggles on
+per-group.
 
 **Precedence note:** sshd honors the FIRST value of a keyword. The
 `Include /etc/ssh/sshd_config.d/` line sits at the top of sshd_config, so
 the 60-hardening drop-in WINS over both the stock config and the fleet
-`sshd_config` from `roles/security_ssh` (e.g. MaxAuthTries 4 here vs 2
-there — align that var if you want the stricter value).
+`sshd_config` from `roles/security_ssh`. Defaults are therefore pinned at
+fleet parity or stricter (e.g. MaxAuthTries 2, matching `security_ssh`).
 
 **Validation profile:** `inventory/group_vars/validation-sectestbed.yml`
 pins every access-affecting knob to its least-intrusive value (root key
