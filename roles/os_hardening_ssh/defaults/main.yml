@@ -36,9 +36,10 @@ os_hardening_ssh_client_alive_count_max: 2    # ~10 min idle, then disconnect
 # documented operational need exists (port-forward style admin access).
 os_hardening_ssh_allow_tcp_forwarding: false
 
-# Agent forwarding — default no (matches OpenSSH's own default; an agent
-# socket on a remote host is a credential-exposure surface). Flip true only
-# for documented jump-host workflows.
+# Agent forwarding — default no, tighter than OpenSSH's own default (yes);
+# an agent socket on a remote host is a credential-exposure surface
+# (CIS-style hardening). Set true only for jump-host workflows that need
+# agent forwarding.
 os_hardening_ssh_allow_agent_forwarding: false
 
 # Login banner — "" = emit NO Banner directive, so the host default applies

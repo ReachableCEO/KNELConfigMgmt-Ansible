@@ -206,6 +206,6 @@ run_security_audit: false   # was commented out in the legacy runner
 # sysctl drop-in ships ip_forward=0 / rp_filter=1 with no routing-group
 # overrides in this repo yet, so an all-hosts run would sever forwarding on
 # tailscale-router, the PVE hypervisors and the k8s nodes. Enable per-group
-# (hosting_validation first) AFTER the sectestbed soak — see README.
+# (validation-sectestbed first) AFTER the sectestbed soak — see README.
 run_os_hardening_common: false
 run_os_hardening_ssh: false

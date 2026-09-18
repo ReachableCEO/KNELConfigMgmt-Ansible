@@ -120,7 +120,7 @@ baseline (serial: one host at a time; non-Debian hosts skip cleanly via an
 | Role | Controls |
 |------|----------|
 | `os_hardening_common` | openssh-server + auditd present; password aging in `login.defs` (90 / 1 / 14); `/etc/sysctl.d/90-hardening.conf` (ip_forward 0 unless overridden, source-route + ICMP-redirect drops, rp_filter, syncookies); core dumps off via `limits.d` |
-| `os_hardening_ssh` | `/etc/ssh/sshd_config.d/60-hardening.conf`: PermitRootLogin prohibit-password, pubkey yes, MaxAuthTries 4, LoginGraceTime 30, idle timeouts, X11/agent forwarding off, TCP forwarding off (overridable), PAM yes, VERBOSE logging, modern Ciphers/MACs/Kex. Config is validated with `sshd -t` BEFORE sshd is reloaded — a broken config never takes effect |
+| `os_hardening_ssh` | `/etc/ssh/sshd_config.d/60-hardening.conf`: PermitRootLogin prohibit-password, pubkey yes, MaxAuthTries 2, LoginGraceTime 30, idle timeouts, X11/agent forwarding off, TCP forwarding off (overridable), PAM yes, VERBOSE logging, modern Ciphers/MACs/Kex. Config is validated with `sshd -t` BEFORE sshd is reloaded — a broken config never takes effect |
 
 Every knob is a role default in `roles/os_hardening_*/defaults/main.yml`
 (comments say what flips each one). Phase toggles:
