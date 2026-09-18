@@ -1,0 +1,6 @@
+---
+# Apply the sysctl drop-in immediately so the run is self-verifying;
+# `sysctl --system` reads /etc/sysctl.d/ in lexical order.
+- name: Reload sysctl settings
+  ansible.builtin.command: sysctl --system
+  changed_when: true

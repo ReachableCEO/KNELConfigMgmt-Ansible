@@ -1,0 +1,45 @@
+---
+# os_hardening_ssh — sshd hardening drop-in [#986].
+# One managed file: /etc/ssh/sshd_config.d/60-hardening.conf. Any change is
+# validated with `sshd -t` BEFORE sshd is reloaded (handler chain), so a
+# broken config can never take effect. Non-Debian hosts skip cleanly.
+- name: sshd hardening (drop-in, validated reload)
+  when: ansible_facts['os_family'] | default('') == 'Debian'
+  block:
+    - name: Ensure /etc/ssh/sshd_config.d exists
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d
+        state: directory
+        owner: root
+        group: root
+        # mode intentionally unset: roles/security_ssh owns the 0700 lockdown
+        # of this directory; this role must not fight it.
+
+    - name: Check whether sshd_config already includes sshd_config.d
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -Eiq
+          - '^\s*Include\s+/etc/ssh/sshd_config\.d/'
+          - /etc/ssh/sshd_config
+      register: os_hardening_ssh_include_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Add the sshd_config.d Include line when missing
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        line: "Include /etc/ssh/sshd_config.d/*.conf"
+        insertbefore: BOF
+        backup: true
+      when: os_hardening_ssh_include_probe.rc != 0
+      notify: Validate and reload sshd
+
+    - name: Deploy the sshd hardening drop-in
+      ansible.builtin.template:
+        src: sshd-60-hardening.conf.j2
+        dest: "{{ os_hardening_ssh_dropin_dest }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Validate and reload sshd

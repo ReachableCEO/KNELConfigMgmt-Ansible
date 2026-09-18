@@ -200,3 +200,9 @@ run_security_wazuh: true
 run_security_2fa: true
 run_security_scap_stig: true
 run_security_audit: false   # was commented out in the legacy runner
+
+# OS hardening (playbooks/os_hardening.yml — roles/os_hardening_common +
+# roles/os_hardening_ssh) [#986]. Access-preserving defaults; knobs live in
+# each role's defaults/main.yml.
+run_os_hardening_common: true
+run_os_hardening_ssh: true

@@ -1,0 +1,14 @@
+---
+# Handler order IS the safety mechanism: `sshd -t` runs first; if validation
+# fails the playbook fails loudly and the reload handler below never runs,
+# so a broken sshd config never takes effect. (The already-established SSH
+# session survives; fix or remove the drop-in before restarting sshd.)
+- name: Validate sshd configuration
+  ansible.builtin.command: sshd -t
+  changed_when: false
+  notify: Reload sshd
+
+- name: Reload sshd
+  ansible.builtin.systemd:
+    name: "{{ os_hardening_ssh_service_name }}"
+    state: reloaded

@@ -1,0 +1,46 @@
+---
+# os_hardening_common — Debian-family baseline [#986].
+# Scoped on purpose: package presence, login.defs password aging, a sysctl
+# drop-in and core-dump limits. No service restarts, nothing that can cut an
+# operator's access. Non-Debian hosts skip cleanly via the os_family guard.
+- name: Debian-family baseline hardening
+  when: ansible_facts['os_family'] | default('') == 'Debian'
+  block:
+    - name: Ensure openssh-server and auditd are installed
+      ansible.builtin.apt:
+        name:
+          - openssh-server
+          - auditd
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Enforce password-aging policy in /etc/login.defs
+      ansible.builtin.lineinfile:
+        path: /etc/login.defs
+        regexp: "^#?\\s*{{ item.key }}\\s+\\S+"
+        line: "{{ item.key }} {{ item.value }}"
+        state: present
+      loop:
+        - { key: "PASS_MAX_DAYS", value: "{{ os_hardening_login_pass_max_days }}" }
+        - { key: "PASS_MIN_DAYS", value: "{{ os_hardening_login_pass_min_days }}" }
+        - { key: "PASS_WARN_AGE", value: "{{ os_hardening_login_pass_warn_age }}" }
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Deploy network sysctl hardening drop-in
+      ansible.builtin.template:
+        src: sysctl-90-hardening.conf.j2
+        dest: /etc/sysctl.d/90-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload sysctl settings
+
+    - name: Disable core dumps via /etc/security/limits.d
+      ansible.builtin.copy:
+        src: limits-90-hardening.conf
+        dest: /etc/security/limits.d/90-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"

@@ -30,6 +30,7 @@ KNELIAC/
 │   └── group_vars/all.yml     # all tunable variables (mirrors hard-coded bash values)
 ├── playbooks/
 │   ├── hello_world.yml        # AWX smoke-test playbook
+│   ├── os_hardening.yml       # scoped OS-hardening baseline + sshd drop-in [#986]
 │   └── setup_new_system.yml   # full host build (port of SetupNewSystem.sh)
 └── roles/
     ├── preflight              # host-class detection (physical/raspi/virt/ubuntu/kali)
@@ -40,7 +41,9 @@ KNELIAC/
     ├── security_wazuh         # wazuh-agent install + hold
     ├── security_scap_stig     # GRUB perms, modprobe blacklist, banners, cron/at perms
     ├── security_2fa           # TOTP 2FA for SSH / Cockpit / Webmin
-    └── security_audit         # auditd, journald, logrotate
+    ├── security_audit         # auditd, journald, logrotate
+    ├── os_hardening_common    # packages, login.defs aging, sysctl drop-in, limits [#986]
+    └── os_hardening_ssh       # validated sshd_config.d/60-hardening.conf drop-in [#986]
 ```
 
 ## Legacy → Ansible mapping
@@ -107,6 +110,33 @@ classification.
 | `is_librenms_server` | `librenms_server` inventory group | skip rsyslog forward config |
 | `is_wazuh_server` | `wazuh_server` inventory group | skip wazuh-agent install |
 | `is_dev_workstation` | `dev_workstations` inventory group | skip hardened sshd_config |
+
+## OS hardening playbook (ticket #986)
+
+`playbooks/os_hardening.yml` applies a scoped, access-preserving hardening
+baseline (serial: one host at a time; non-Debian hosts skip cleanly via an
+`os_family` guard):
+
+| Role | Controls |
+|------|----------|
+| `os_hardening_common` | openssh-server + auditd present; password aging in `login.defs` (90 / 1 / 14); `/etc/sysctl.d/90-hardening.conf` (ip_forward 0 unless overridden, source-route + ICMP-redirect drops, rp_filter, syncookies); core dumps off via `limits.d` |
+| `os_hardening_ssh` | `/etc/ssh/sshd_config.d/60-hardening.conf`: PermitRootLogin prohibit-password, pubkey yes, MaxAuthTries 4, LoginGraceTime 30, idle timeouts, X11/agent forwarding off, TCP forwarding off (overridable), PAM yes, VERBOSE logging, modern Ciphers/MACs/Kex. Config is validated with `sshd -t` BEFORE sshd is reloaded — a broken config never takes effect |
+
+Every knob is a role default in `roles/os_hardening_*/defaults/main.yml`
+(comments say what flips each one). Phase toggles: `run_os_hardening_common`
+/ `run_os_hardening_ssh` in `inventory/group_vars/all.yml`.
+
+**Precedence note:** sshd honors the FIRST value of a keyword. The
+`Include /etc/ssh/sshd_config.d/` line sits at the top of sshd_config, so
+the 60-hardening drop-in WINS over both the stock config and the fleet
+`sshd_config` from `roles/security_ssh` (e.g. MaxAuthTries 4 here vs 2
+there — align that var if you want the stricter value).
+
+**Validation profile:** `inventory/group_vars/validation-sectestbed.yml`
+pins every access-affecting knob to its least-intrusive value (root key
+login preserved, PasswordAuthentication untouched, no Banner override,
+serial 1) so a sectestbed run cannot lock out the operator. It applies only
+to hosts in a `validation-sectestbed` inventory group.
 
 ## Roadmap
 

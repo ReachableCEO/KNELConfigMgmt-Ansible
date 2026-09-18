@@ -1,0 +1,31 @@
+# /etc/ssh/sshd_config.d/60-hardening.conf — fleet sshd hardening [#986]
+# Managed by Ansible (KNELIAC roles/os_hardening_ssh); local edits are
+# overwritten on the next run. sshd honors the FIRST value of a keyword and
+# this file is included from the top of sshd_config, so these settings win.
+# Every change is validated with `sshd -t` BEFORE sshd is reloaded.
+
+# Authentication
+PermitRootLogin {{ os_hardening_ssh_permit_root_login }}
+{% if os_hardening_ssh_password_authentication is not none %}
+PasswordAuthentication {{ 'yes' if os_hardening_ssh_password_authentication | bool else 'no' }}
+{% endif %}
+PubkeyAuthentication yes
+MaxAuthTries {{ os_hardening_ssh_max_auth_tries }}
+LoginGraceTime {{ os_hardening_ssh_login_grace_time }}
+UsePAM yes
+LogLevel VERBOSE
+
+# Session hygiene
+ClientAliveInterval {{ os_hardening_ssh_client_alive_interval }}
+ClientAliveCountMax {{ os_hardening_ssh_client_alive_count_max }}
+X11Forwarding no
+AllowAgentForwarding no
+AllowTcpForwarding {{ 'yes' if os_hardening_ssh_allow_tcp_forwarding | bool else 'no' }}
+{% if os_hardening_ssh_banner | length > 0 %}
+Banner {{ os_hardening_ssh_banner }}
+{% endif %}
+
+# Algorithms (modern, conservative — see role defaults for the lists)
+Ciphers {{ os_hardening_ssh_ciphers | join(',') }}
+MACs {{ os_hardening_ssh_macs | join(',') }}
+KexAlgorithms {{ os_hardening_ssh_kex_algorithms | join(',') }}

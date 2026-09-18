@@ -1,0 +1,18 @@
+---
+# os_hardening_common role defaults [#986].
+# Every knob below is access-preserving by default; each comment says what
+# flipping it does. Override per-host / per-group / via AWX extra vars.
+
+# Password aging enforced in /etc/login.defs. Applies to new passwords and
+# accounts; existing passwords keep their old aging until they change.
+os_hardening_login_pass_max_days: 90    # days until a password MUST be changed
+os_hardening_login_pass_min_days: 1     # min days between changes (stops reuse churn)
+os_hardening_login_pass_warn_age: 14    # days of warning before expiry
+
+# /etc/sysctl.d/90-hardening.conf knobs. ip_forward is the ONE overridable
+# network switch: routing/NAT hosts (netinfra, tailscale-router) must set 1
+# via group_vars or their routing breaks. The remaining sysctl keys
+# (source-route and ICMP-redirect drops) are fleet-fixed 0 in the template.
+os_hardening_sysctl_ip_forward: 0        # 1 = enable IPv4 forwarding (routing hosts only)
+os_hardening_sysctl_rp_filter: 1         # 1 = strict reverse-path filtering (anti-spoof)
+os_hardening_sysctl_tcp_syncookies: 1    # 1 = SYN-flood protection
