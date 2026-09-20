@@ -1,0 +1,72 @@
+---
+# os_hardening_ssh role defaults [#986].
+# This role writes ONE file: /etc/ssh/sshd_config.d/60-hardening.conf.
+# sshd honors the FIRST value of a keyword and the Include for sshd_config.d
+# sits at the top of sshd_config, so drop-in values WIN over sshd_config —
+# including the fleet sshd_config deployed by roles/security_ssh.
+# Defaults are access-preserving: key login and any existing password auth
+# keep working; nothing here can lock out the operator out of the box.
+
+# sshd unit name varies by distro (Debian/Ubuntu = ssh, RHEL-family = sshd).
+os_hardening_ssh_service_name: ssh
+
+# Destination of the managed drop-in.
+os_hardening_ssh_dropin_dest: /etc/ssh/sshd_config.d/60-hardening.conf
+
+# PermitRootLogin — "prohibit-password" keeps key-based root login possible.
+# Set "no" only after an equivalent non-root privileged account is proven on
+# the host; never flip it blind.
+os_hardening_ssh_permit_root_login: "prohibit-password"
+
+# PasswordAuthentication — null = DO NOT emit the directive, leaving the
+# host's current setting untouched (access-preserving). Flip to true/false
+# ONLY with confirmed console/audit access to the host.
+os_hardening_ssh_password_authentication: null
+
+# Brute-force and session knobs.
+# Matches the fleet value owned by roles/security_ssh (sshd_config sets 2):
+# the drop-in WINS over sshd_config, so anything looser here would weaken
+# the deployed baseline. Raise only with a documented reason.
+os_hardening_ssh_max_auth_tries: 2
+os_hardening_ssh_login_grace_time: 30
+os_hardening_ssh_client_alive_interval: 300   # idle probe every 5 min
+os_hardening_ssh_client_alive_count_max: 2    # ~10 min idle, then disconnect
+
+# TCP forwarding — default no (SOCKS tunnels off). Flip true only where a
+# documented operational need exists (port-forward style admin access).
+os_hardening_ssh_allow_tcp_forwarding: false
+
+# Agent forwarding — default no, tighter than OpenSSH's own default (yes);
+# an agent socket on a remote host is a credential-exposure surface
+# (CIS-style hardening). Set true only for jump-host workflows that need
+# agent forwarding.
+os_hardening_ssh_allow_agent_forwarding: false
+
+# Login banner — "" = emit NO Banner directive, so the host default applies
+# (e.g. the fleet issue.net banner from roles/security_ssh). Set a path to
+# override; set "none" to explicitly silence an existing banner.
+os_hardening_ssh_banner: ""
+
+# Modern algorithm lists. Deliberately conservative: everything here exists
+# in OpenSSH >= 7.4 (no post-8.2-only entries), so `sshd -t` stays green on
+# older Ubuntu/Kali guests too.
+os_hardening_ssh_ciphers:
+  - chacha20-poly1305@openssh.com
+  - aes256-gcm@openssh.com
+  - aes128-gcm@openssh.com
+  - aes256-ctr
+  - aes192-ctr
+  - aes128-ctr
+
+os_hardening_ssh_macs:
+  - hmac-sha2-512-etm@openssh.com
+  - hmac-sha2-256-etm@openssh.com
+  - hmac-sha2-512
+  - hmac-sha2-256
+
+os_hardening_ssh_kex_algorithms:
+  - curve25519-sha256
+  - curve25519-sha256@libssh.org
+  - diffie-hellman-group16-sha512
+  - diffie-hellman-group18-sha512
+  - diffie-hellman-group-exchange-sha256

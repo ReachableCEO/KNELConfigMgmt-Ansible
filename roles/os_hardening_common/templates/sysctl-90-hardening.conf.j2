@@ -1,0 +1,25 @@
+# /etc/sysctl.d/90-hardening.conf — fleet network hardening [#986]
+# Managed by Ansible (KNELIAC roles/os_hardening_common); local edits are
+# overwritten on the next run. Applied by `sysctl --system` on change.
+#
+# Routing hosts (netinfra, tailscale-router) override ip_forward in
+# group_vars; the source-route and ICMP-redirect drops below are fleet-fixed.
+
+net.ipv4.ip_forward = {{ os_hardening_sysctl_ip_forward }}
+
+# Source-routed packets are never legitimate on fleet guests.
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
+
+# Reverse-path filtering: drop spoofed / martian traffic.
+net.ipv4.conf.all.rp_filter = {{ os_hardening_sysctl_rp_filter }}
+net.ipv4.conf.default.rp_filter = {{ os_hardening_sysctl_rp_filter }}
+
+# ICMP redirects: never accept (MITM vector), never send (we are not a router).
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+
+# SYN-flood protection.
+net.ipv4.tcp_syncookies = {{ os_hardening_sysctl_tcp_syncookies }}

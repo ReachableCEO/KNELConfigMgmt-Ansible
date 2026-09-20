@@ -200,3 +200,12 @@ run_security_wazuh: true
 run_security_2fa: true
 run_security_scap_stig: true
 run_security_audit: false   # was commented out in the legacy runner
+
+# OS hardening (playbooks/os_hardening.yml — roles/os_hardening_common +
+# roles/os_hardening_ssh) [#986]. DEFAULT OFF fleet-wide: the common role's
+# sysctl drop-in ships ip_forward=0 / rp_filter=1 with no routing-group
+# overrides in this repo yet, so an all-hosts run would sever forwarding on
+# tailscale-router, the PVE hypervisors and the k8s nodes. Enable per-group
+# (validation-sectestbed first) AFTER the sectestbed soak — see README.
+run_os_hardening_common: false
+run_os_hardening_ssh: false
