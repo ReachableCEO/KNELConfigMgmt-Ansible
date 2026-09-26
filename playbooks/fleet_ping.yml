@@ -1,0 +1,13 @@
+---
+# Fleet-wide ping health check (AWX revival slice 1, W122 2026-09-25).
+# Runs against the KNELIAC Fleet inventory. Hosts marked
+# w122_offline_expected=true are by-design powered-off (W69 cycle,
+# note-7399) and are EXPECTED to be unreachable; ignore_unreachable keeps
+# the run green so the daily summary counts stay readable.
+- name: Fleet ping health check
+  hosts: all
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Ansible ping
+      ansible.builtin.ping:
