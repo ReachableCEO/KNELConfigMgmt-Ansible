@@ -1,0 +1,46 @@
+---
+# Lane SSH key onboarding for the lab VM class (wave-1).
+#
+# Deploys the svp-knel lane PUBLIC key to root@ on exactly three lab VMs
+# (tsys-awx, tsys-siem, tsys-librenms) so AWX job templates can run as the
+# lane's own vault-held key instead of the pre-existing fleet-wide root key.
+#
+# FENCE + SCOPE (CR https://cmdb.knownelement.com/front/change.form.php?id=209):
+# - tsys-ca is NOT onboarded here (access = https://projects.knownelement.com/issues/1216 line).
+# - pfv-k8s-* node-plane is NOT onboarded here (same #1216 line).
+# - Additive only: never exclusive, never touches existing keys.
+#
+# RUNS WITH the pre-existing AWX machine credential (fleet-root-ssh) — the
+# bootstrap credential; after this run, lab JTs use the lane credential.
+# Rollback: rerun with onboard_state=absent.
+
+- name: Onboard svp-knel lane key to lab VMs
+  hosts: sectestbed_lab
+  gather_facts: false
+  become: true
+  ignore_unreachable: true
+  vars:
+    onboard_state: present
+    # Public key only (public material, not a secret). The matching private
+    # key lives ONLY in the TSGCOO vault (item "svp-knel Cloudron",
+    # field ssh_private_key) and is loaded into AWX as a machine credential.
+    lab_lane_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICJnV2oVEI//8wDmUY9k61xnyb/+iOuX02VOMbhV77L+ svp-knel-ssh-20260920"
+  tasks:
+    - name: Skip hosts pending the access line
+      ansible.builtin.debug:
+        msg: "SKIP {{ inventory_hostname }}: lab_access_pending (#1216)"
+      when: lab_access_pending | default(false) | bool
+
+    - name: Install lane public key for root
+      ansible.posix.authorized_key:
+        user: root
+        key: "{{ lab_lane_public_key }}"
+        state: "{{ onboard_state }}"
+        manage_dir: true
+      when: not (lab_access_pending | default(false) | bool)
+      register: lane_key_result
+
+    - name: Report onboarding result
+      ansible.builtin.debug:
+        msg: "ONBOARD {{ inventory_hostname }}: {{ lane_key_result.key | default('skipped') }} ({{ lane_key_result.state | default('skipped') }})"
+      when: not (lab_access_pending | default(false) | bool)

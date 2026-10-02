@@ -1,0 +1,57 @@
+---
+# k3s etcd snapshot freshness check (AWX estate onboarding wave-1).
+#
+# Read-only verification for the etcd snapshot off-node copy line. Runs on
+# pfv_k8s_nodes control-plane hosts (k3s server = etcd member).
+#
+# Checks:
+# 1. Local k3s snapshot directory: latest snapshot age + size.
+# 2. Off-node copy directory (/var/backups/k3s-etcd — the canonical path
+#    reserved for the off-node copy design; see #1220 wave-2). If absent,
+#    reports NOT CONFIGURED honestly — this playbook VERIFIES the off-node
+#    pipeline when it lands; it does not implement it.
+#
+# First-run guidance: limit to pfv-k8s-cnode1 (single benign target).
+
+- name: etcd snapshot freshness check
+  hosts: pfv_k8s_nodes
+  gather_facts: false
+  become: true
+  ignore_unreachable: true
+  vars:
+    etcd_snapshot_dir: /var/lib/rancher/k3s/server/db/snapshots
+    etcd_offnode_dir: /var/backups/k3s-etcd
+    etcd_age_warn_hours: 26
+  tasks:
+    - name: Read latest local snapshot
+      ansible.builtin.shell: |
+        set -o pipefail
+        latest=$(ls -1t {{ etcd_snapshot_dir }} 2>/dev/null | head -1 || true)
+        if [ -n "$latest" ]; then
+          stat -c '%s %Y' "{{ etcd_snapshot_dir }}/$latest"
+          echo "$latest"
+        fi
+      changed_when: false
+      failed_when: false
+      register: etcd_latest
+
+    - name: Report local snapshot state
+      ansible.builtin.debug:
+        msg: >-
+          ETCD-LOCAL {{ inventory_hostname }} |
+          {{ 'latest=' ~ (etcd_latest.stdout_lines | default([]))[1] if
+             (etcd_latest.stdout_lines | default([])) | length > 1 else 'NO-SNAPSHOTS' }} |
+          {{ (etcd_latest.stdout_lines | default([]))[0] | default('n/a') }}
+
+    - name: Check off-node copy directory
+      ansible.builtin.stat:
+        path: "{{ etcd_offnode_dir }}"
+      register: etcd_offnode_stat
+
+    - name: Report off-node copy state
+      ansible.builtin.debug:
+        msg: >-
+          ETCD-OFFNODE {{ inventory_hostname }} |
+          {{ etcd_offnode_dir }} |
+          {{ 'PRESENT' if etcd_offnode_stat.stat.exists else
+             'NOT-CONFIGURED (off-node copy design pending, #1220 wave-2)' }}
