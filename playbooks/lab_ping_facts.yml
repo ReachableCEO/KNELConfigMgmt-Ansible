@@ -1,0 +1,30 @@
+---
+# Lab ping/facts baseline (AWX estate onboarding wave-1, 2026-10-02).
+#
+# Proves inventory + credential + python-on-target end to end for the
+# sectestbed_lab group. Read-only. Hosts with lab_access_pending: true are
+# expected unreachable (#1216 access line) and are skipped via a group
+# limit at the job-template level, not silently here.
+
+- name: Lab ping/facts baseline
+  hosts: sectestbed_lab
+  gather_facts: true
+  ignore_unreachable: true
+  tasks:
+    - name: Report host identity line
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} |
+          {{ ansible_facts['distribution'] | default('unknown') }}
+          {{ ansible_facts['distribution_version'] | default('') }} |
+          kernel {{ ansible_facts['kernel'] | default('unknown') }} |
+          arch {{ ansible_facts['architecture'] | default('unknown') }}
+
+    - name: Record uptime
+      ansible.builtin.command: uptime -s
+      changed_when: false
+      register: lab_uptime
+
+    - name: Report uptime line
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} booted {{ lab_uptime.stdout | default('unknown') }}"

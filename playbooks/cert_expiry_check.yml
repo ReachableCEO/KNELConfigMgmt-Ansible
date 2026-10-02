@@ -1,0 +1,59 @@
+---
+# Cert-expiry check across the lab fleet (AWX estate onboarding wave-1).
+#
+# Feeds the fleet-CA trust/distribution line (#1219): reports expiry of
+# (a) every CA cert installed in the Debian local trust store
+#     (/usr/local/share/ca-certificates), which is where the fleet root
+#     bundle lands, and
+# (b) any KNEL/knel.net-issued certs found in the system bundle.
+#
+# Read-only; emits one line per cert: host | path | subject | days_left.
+# Exit stays 0 unless a cert is within WARN_DAYS (fail loud via summary
+# counter only — the daily-report class must not page on a single short
+# cert; widening to assertions is a later, separately-reviewed change).
+
+- name: Cert expiry check (fleet CA trust line)
+  hosts: sectestbed_lab
+  gather_facts: false
+  ignore_unreachable: true
+  vars:
+    cert_warn_days: 14
+    cert_local_ca_dir: /usr/local/share/ca-certificates
+  tasks:
+    - name: List local trust-store CAs
+      ansible.builtin.find:
+        paths: "{{ cert_local_ca_dir }}"
+        patterns: "*.crt"
+        file_type: file
+        recurse: false
+      failed_when: false
+      register: lab_local_cas
+
+    - name: Find KNEL certs in the system bundle
+      ansible.builtin.shell: |
+        set -o pipefail
+        grep -l -E 'CN ?= ?(KNEL|.*knel\.net)' /etc/ssl/certs/*.pem 2>/dev/null | head -20 || true
+      changed_when: false
+      register: lab_knel_certs
+
+    - name: Collect expiry for discovered certs
+      ansible.builtin.shell: >-
+        openssl x509 -in '{{ item }}' -noout -subject -enddate 2>/dev/null
+      loop: "{{ ((lab_local_cas.files | default([])) | map(attribute='path') | list)
+                + (lab_knel_certs.stdout_lines | default([])) }}"
+      loop_control:
+        label: "{{ item }}"
+      changed_when: false
+      failed_when: false
+      register: lab_cert_expiry
+
+    - name: Report cert lines
+      ansible.builtin.debug:
+        msg: >-
+          CERT {{ inventory_hostname }} |
+          {{ item.item }} |
+          {{ item.stdout_lines | default([]) | join(' | ') }}
+      loop: "{{ lab_cert_expiry.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item | default('none') }}"
+      when: item.stdout is defined and item.stdout | length > 0

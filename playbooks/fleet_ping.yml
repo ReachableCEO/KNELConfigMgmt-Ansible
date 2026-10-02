@@ -4,6 +4,13 @@
 # w122_offline_expected=true are by-design powered-off (W69 cycle,
 # note-7399) and are EXPECTED to be unreachable; ignore_unreachable keeps
 # the run green so the daily summary counts stay readable.
+#
+# 2026-10-02 (CR https://cmdb.knownelement.com/front/change.form.php?id=209):
+# this is a REPORT playbook, so a single host with a broken interpreter
+# (pfv-jetson-nano-1: dead python -> SyntaxError hard FAIL) must degrade to
+# a failed LINE, not fail the whole daily job (red daily schedule since
+# 09-26). ignore_errors keeps the summary readable; per-host failures still
+# show in the job output and host summaries.
 - name: Fleet ping health check
   hosts: all
   gather_facts: false
@@ -11,3 +18,4 @@
   tasks:
     - name: Ansible ping
       ansible.builtin.ping:
+      ignore_errors: true

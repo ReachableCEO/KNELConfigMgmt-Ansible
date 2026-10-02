@@ -1,0 +1,65 @@
+---
+# SVP-KNEL lab slice inventory (AWX estate onboarding wave-1, 2026-10-02).
+#
+# Repo-first managed inventory for the sectestbed-fence LAB estate only:
+# tsys-* lab VMs + pfv-k8s-* cluster nodes. Consumed by the tsys-awx AWX
+# (https://tsys-awx.knel.net) as an SCM-sourced inventory
+# (project: KNELIAC, source_path: inventory/lab_hosts.yml).
+#
+# FENCE (founder ruling 2026-10-02): AWX manages tsys* lab hosts + pfv-k8s
+# ONLY. No preprod-*, no production systems (Cloudron estate, netinfra,
+# ultix-*, stlp*), no PVE-host OS, no pfv-bms HA. Hosts outside this fence
+# must NOT be added here.
+#
+# IPs = tailscale (of-record readback from the AWX KNELIAC Fleet inventory,
+# 2026-10-02; tsys-ca from fleet DNS). Connection user comes from the AWX
+# machine credential, NOT this file, so key rotation never touches inventory.
+#
+# tsys-ca + node-plane (cnode2/cnode3/tsys8-class workers) SSH authorization
+# is the separate access line: https://projects.knownelement.com/issues/1216
+# — they are listed for coverage but expected UNREACHABLE until that lands.
+
+all:
+  children:
+    sectestbed_lab:
+      vars:
+        # Debian-family lab VMs. Read-only wave-1 playbooks only.
+        ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
+      hosts:
+        tsys-awx:
+          ansible_host: 100.91.39.53
+        tsys-siem:
+          ansible_host: 100.72.35.113
+        tsys-librenms:
+          ansible_host: 100.86.204.77
+        tsys-ca:
+          ansible_host: 100.102.96.24
+          lab_access_pending: true   # #1216 access line; expected unreachable
+
+    pfv_k8s_nodes:
+      vars:
+        ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
+      hosts:
+        pfv-k8s-cnode1:
+          ansible_host: 100.125.134.53
+        pfv-k8s-cnode2:
+          ansible_host: 100.109.34.72
+          lab_access_pending: true   # #1216 node-plane access line
+        pfv-k8s-cnode3:
+          ansible_host: 100.106.222.18
+          lab_access_pending: true   # #1216 node-plane access line
+        pfv-k8s-wnode-tsys3:
+          ansible_host: 100.126.9.112
+        pfv-k8s-wnode-tsys5:
+          ansible_host: 100.122.252.116
+        pfv-k8s-wnode-tsys6:
+          ansible_host: 100.83.49.75
+        pfv-k8s-wnode-tsys7:
+          ansible_host: 100.119.240.11
+        pfv-k8s-wnode-tsys9:
+          ansible_host: 100.95.201.66
+
+    lab_fleet:
+      children:
+        - sectestbed_lab
+        - pfv_k8s_nodes
