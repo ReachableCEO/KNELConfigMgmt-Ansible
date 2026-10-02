@@ -21,9 +21,11 @@
     cert_local_ca_dir: /usr/local/share/ca-certificates
   tasks:
     - name: List local trust-store CAs
-      ansible.builtin.command: >-
-        find {{ cert_local_ca_dir }} -maxdepth 1 -name '*.crt' -type f 2>/dev/null
-      changed_when: false
+      ansible.builtin.find:
+        paths: "{{ cert_local_ca_dir }}"
+        patterns: "*.crt"
+        file_type: file
+        recurse: false
       failed_when: false
       register: lab_local_cas
 
@@ -37,7 +39,7 @@
     - name: Collect expiry for discovered certs
       ansible.builtin.shell: >-
         openssl x509 -in '{{ item }}' -noout -subject -enddate 2>/dev/null
-      loop: "{{ (lab_local_cas.stdout_lines | default([]))
+      loop: "{{ ((lab_local_cas.files | default([])) | map(attribute='path') | list)
                 + (lab_knel_certs.stdout_lines | default([])) }}"
       loop_control:
         label: "{{ item }}"
