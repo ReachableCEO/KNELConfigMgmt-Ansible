@@ -72,9 +72,15 @@ upsert() {
 INV_ID=$(upsert "SVPKNEL Lab (repo)" "/inventories/?organization=$ORG_ID&name=SVPKNEL%20Lab%20(repo)" \
   "{\"name\":\"SVPKNEL Lab (repo)\",\"organization\":$ORG_ID,\"description\":\"sectestbed-fence lab slice: tsys-* VMs + pfv-k8s-* nodes. Repo: KNELIAC inventory/lab_hosts.yml. CR 209.\"}")
 
-# 2. Inventory source (SCM from KNELIAC project, syncs on launch)
+# 2. Inventory source (SCM from KNELIAC project).
+#    update_on_launch stays FALSE: the of-record AWX (24.6.1, VM-local k3s)
+#    currently FAILS project updates at the result-delivery stage
+#    ("Failed to JSON parse a line from worker stream", updates 108/112/113 —
+#    clean playbook recap, worker traceback in the stream). Until that
+#    platform defect is repaired, host population rides the repo-driven
+#    populate step below; the SCM source stays attached for when it heals.
 SRC_ID=$(upsert "lab-repo" "/inventory_sources/?inventory=$INV_ID" \
-  "{\"name\":\"lab-repo\",\"inventory\":$INV_ID,\"source\":\"scm\",\"source_project\":$PROJECT_ID,\"source_path\":\"inventory/lab_hosts.yml\",\"update_on_launch\":true,\"overwrite_vars\":false}")
+  "{\"name\":\"lab-repo\",\"inventory\":$INV_ID,\"source\":\"scm\",\"source_project\":$PROJECT_ID,\"source_path\":\"inventory/lab_hosts.yml\",\"update_on_launch\":false,\"overwrite_vars\":false}")
 
 # 3. Machine credential from the vault-sourced lane key
 CRED_BODY=$(jq -n --arg key "$LANE_SSH_PRIVATE_KEY" \
@@ -111,3 +117,41 @@ assoc "$JT_ONBD" "$BOOTSTRAP_CRED_ID"
 assoc "$JT_ETCD" "$BOOTSTRAP_CRED_ID"
 
 echo "WIRED: inv=$INV_ID src=$SRC_ID cred=$CRED_ID jts: ping=$JT_PING cert=$JT_CERT onboard=$JT_ONBD etcd=$JT_ETCD"
+
+# 6. Populate hosts + groups into the lab inventory FROM THE REPO YAML
+#    (fallback for the broken project-update path above — repo file stays
+#    the single source of truth; idempotent: duplicate host create -> 400
+#    tolerated, duplicate group assoc -> 204-tolerated).
+#    Requires: yq (jq-wrapper syntax) + the repo checkout (REPO_DIR).
+REPO_DIR="${REPO_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+LAB_YML="$REPO_DIR/inventory/lab_hosts.yml"
+populate() { # group yq-path
+  local group="$1" path="$2" host ip gid hid out code
+  out=$(awx POST "/inventories/$INV_ID/groups/" \
+        "{\"name\":\"$group\",\"description\":\"managed from inventory/lab_hosts.yml (CR 209)\"}")
+  gid=$(echo "$out" | head -n -1 | jq -r '.id // empty' 2>/dev/null)
+  if [ -z "$gid" ]; then
+    gid=$(awx GET "/inventories/$INV_ID/groups/?name=$group" | head -n -1 | jq -r '.results[0].id // empty')
+  fi
+  [ -n "$gid" ] || { echo "FAIL group $group" >&2; return 1; }
+  while IFS=$'\t' read -r host ip; do
+    [ -z "${host:-}" ] && continue
+    out=$(printf 'header = "Authorization: Bearer %s"\n' "$AWX_TOKEN" \
+      | curl -sk -K - -X POST -H 'Content-Type: application/json' --max-time 30 \
+          -d "{\"name\":\"$host\",\"enabled\":true}" -w '\n%{http_code}' \
+          "$API/inventories/$INV_ID/hosts/")
+    code=$(echo "$out" | tail -1)
+    case "$code" in 201|400) ;; *) echo "WARN host create $host -> $code" >&2 ;; esac
+    hid=$(awx GET "/inventories/$INV_ID/hosts/?name=$host" | head -n -1 | jq -r '.results[0].id // empty')
+    [ -n "$hid" ] || { echo "FAIL host $host (no id after create/search)" >&2; continue; }
+    awx PATCH "/inventories/$INV_ID/hosts/$hid/" \
+      "$(jq -n --arg ip "$ip" '{variables: ({ansible_host: $ip} | tostring)}')" >/dev/null
+    awx POST "/groups/$gid/hosts/" "{\"id\":$hid}" >/dev/null 2>&1 || true
+    echo "  host $host ($ip) -> group $group"
+  done < <(yq -r "$path | to_entries[] | [(.key), (.value.ansible_host // \"\")] | @tsv" "$LAB_YML")
+}
+
+populate sectestbed_lab '.all.children.sectestbed_lab.hosts'
+populate pfv_k8s_nodes '.all.children.pfv_k8s_nodes.hosts'
+
+echo "POPULATED: inventory $INV_ID from $LAB_YML (repo-driven; SCM source id $SRC_ID attached for when project updates heal)"
