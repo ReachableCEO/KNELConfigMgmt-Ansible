@@ -36,16 +36,24 @@ BOOTSTRAP_CRED_ID="${BOOTSTRAP_CRED_ID:-5}"  # fleet-root-ssh (pre-existing)
 : "${AWX_TOKEN:?AWX_TOKEN env required (vault creds/awx field AWX_KEY)}"
 : "${LANE_SSH_PRIVATE_KEY:?LANE_SSH_PRIVATE_KEY env required (vault svp-knel Cloudron field ssh_private_key)}"
 
-awx() { # method path [json-body]
-  local method="$1" path="$2" body="${3:-}"
-  if [ -n "$body" ]; then
-    printf 'header = "Authorization: Bearer %s"\n' "$AWX_TOKEN" \
-      | curl -sk -K - -X "$method" -H 'Content-Type: application/json' \
-          --max-time 30 -d "$body" -w '\n%{http_code}' "$API$path"
-  else
-    printf 'header = "Authorization: Bearer %s"\n' "$AWX_TOKEN" \
-      | curl -sk -K - -X "$method" --max-time 30 -w '\n%{http_code}' "$API$path"
-  fi
+awx() { # method path [json-body]  (the AWX endpoint intermittently stalls ~11s; retry hard)
+  local method="$1" path="$2" body="${3:-}" out code
+  for _ in 1 2 3; do
+    if [ -n "$body" ]; then
+      out=$(printf 'header = "Authorization: Bearer %s"\n' "$AWX_TOKEN" \
+        | curl -sk -K - -X "$method" -H 'Content-Type: application/json' \
+            --max-time 90 -d "$body" -w '\n%{http_code}' "$API$path")
+    else
+      out=$(printf 'header = "Authorization: Bearer %s"\n' "$AWX_TOKEN" \
+        | curl -sk -K - -X "$method" --max-time 90 -w '\n%{http_code}' "$API$path")
+    fi
+    code=$(echo "$out" | tail -1)
+    case "$code" in
+      000) sleep 5 ;;                     # stalled endpoint: retry
+      *) echo "$out"; return 0 ;;
+    esac
+  done
+  echo "$out"  # last 000 after 3 tries — caller's code check handles it
 }
 
 # upsert NAME SEARCH-PATH CREATE-BODY -> prints object id (creates or patches)
