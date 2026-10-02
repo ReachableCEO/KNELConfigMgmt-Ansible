@@ -104,6 +104,7 @@ mk_jt() { # NAME PLAYBOOK CRED_ID DESC
       --argjson inv "$INV_ID" --argjson cred "$3" \
       '{name:$n, playbook:$pb, project:('"$PROJECT_ID"'), inventory:$inv,
         credential:($cred), description:$d, become_enabled:true,
+        ask_limit_on_launch:true,
         verbosity:0, job_type:"run"}')"
 }
 JT_PING=$(mk_jt "SVPKNEL Lab - Ping/Facts"        "playbooks/lab_ping_facts.yml"      "$CRED_ID" "Lab baseline: inventory + lane credential + python-on-target proof. CR 209.")
