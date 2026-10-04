@@ -86,15 +86,34 @@ upsert() { # NAME SEARCH-PATH CREATE-BODY -> prints object id
   echo "$id"
 }
 
-# 1. Job templates (all: fleet-root-ssh cred, lab inventory with pfv_k8s_nodes)
+# 1. Job templates (all: fleet-root-ssh cred, lab inventory with pfv_k8s_nodes).
+# NOTE: this AWX (24.6.1) SILENTLY DROPS the legacy `credential` field on
+# JT create/patch (200/201 but credential=null, observed CR 248 replay) —
+# the machine credential must be attached via the related endpoint
+# (attach_cred below), as the object-credential pattern.
 mk_jt() { # NAME PLAYBOOK DESC EXTRA-JQ-VARS
   upsert "$1" "/job_templates/?name=$(printf %s "$1" | jq -rR @uri)" \
     "$(jq -n --arg n "$1" --arg pb "$2" --arg d "$3" \
-      --argjson inv "$INV_ID" --argjson cred "$CRED_ID" \
+      --argjson inv "$INV_ID" \
       '{name:$n, playbook:$pb, project:('"$PROJECT_ID"'), inventory:$inv,
-        credential:($cred), description:($d + " CR '"$CR_ID"'."),
+        description:($d + " CR '"$CR_ID"'."),
         become_enabled:true, ask_limit_on_launch:true,
         verbosity:0, job_type:"run"}')"
+}
+
+attach_cred() { # JT_ID — attach CRED_ID unless already attached
+  local out code have
+  out=$(awx GET "/job_templates/$1/credentials/"); code=$(echo "$out" | tail -1)
+  [ "$code" = "200" ] || { echo "WARN cred-list jt=$1 -> $code" >&2; return 0; }
+  have=$(echo "$out" | head -n -1 | jq -r --argjson c "$CRED_ID" '.results[] | select(.id == $c) | .id' | head -1)
+  if [ -n "$have" ]; then
+    echo "jt=$1 credential $CRED_ID already attached" >&2
+  else
+    out=$(awx POST "/job_templates/$1/credentials/" "{\"id\": $CRED_ID}"); code=$(echo "$out" | tail -1)
+    case "$code" in 204|201) echo "jt=$1 credential $CRED_ID attached" >&2 ;;
+      *) echo "FAIL attach cred jt=$1 -> $code $(echo "$out" | head -n -1 | head -c 200)" >&2; exit 2 ;;
+    esac
+  fi
 }
 
 JT_ETCD=$(mk_jt "KNELIAC - etcd Backup Verify" "playbooks/etcd_backup_verify.yml" \
@@ -103,6 +122,10 @@ JT_DRAIN=$(mk_jt "KNELIAC - Node Drain/Return" "playbooks/node_drain_return.yml"
   "Parameterized cordon/drain/verify/uncordon with ITAR-fence abort + PDB gate (NODE-LOSS.md sections 3-5). CR-first via cr_number survey. #1220.")
 JT_UPGR=$(mk_jt "KNELIAC - k3s Upgrade Prep" "playbooks/k3s_upgrade_prep.yml" \
   "Report-only pre-flight: k3s pin audit + CRD/chart surface + snapshot freshness (UPGRADE-PATH.md step 1). #1220.")
+
+attach_cred "$JT_ETCD"
+attach_cred "$JT_DRAIN"
+attach_cred "$JT_UPGR"
 
 # 2. Surveys (node/cr_number/phase for drain; target_version for upgrade prep)
 survey() { # JT_ID SPEC-JSON
