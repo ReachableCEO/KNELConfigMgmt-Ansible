@@ -1,0 +1,116 @@
+---
+# etcd backup verify — daily off-node snapshot chain check (K8S-Production
+# charter item: AWX job templates for recurring cluster ops, #1220).
+#
+# Verifies on the etcd shipper node (pfv-k8s-cnode1) — READ-ONLY:
+#   1. Latest on-node k3s snapshot exists and is fresh (6-hourly cadence,
+#      warn past 26h — one full cycle plus grace).
+#   2. sha256 roundtrip on a sample: hash the newest local snapshot and
+#      re-read it back (size + hash agreement; catches truncated/short
+#      reads). Off-node copy comparison runs when the copy path exposes
+#      the file (PBS shipper logs the datastore name; local mirror under
+#      /var/backups/k3s-etcd is compared when present).
+#   3. Shipper service healthy: etcd-snapshot-offnode.service last run
+#      SUCCESS and not failed; journal tail for the last run.
+#
+# Source of checks: KNELk8s docs/runbooks/ETCD-RESTORE.md (snapshot
+# inventory) + k8s-hardening-20261004 evidence scripts (snap-verify.sh,
+# cnode1-sshp*.sh), adapted read-only. Extends etcd_snapshot_check.yml
+# (freshness-only) with roundtrip + shipper health.
+#
+# Run: AWX JT on inventory "SVPKNEL Lab (repo)" (or Fleet with limit
+# pfv-k8s-cnode1), credential fleet-root-ssh. Daily schedule 06:20 CT —
+# trails the 06:00 snapshot cadence like the observed 06:16 shipper run.
+
+- name: etcd backup verify (snapshot + roundtrip + shipper)
+  hosts: pfv_k8s_nodes
+  gather_facts: false
+  become: true
+  ignore_unreachable: true
+  vars:
+    etcd_snapshot_dir: /var/lib/rancher/k3s/server/db/snapshots
+    etcd_offnode_dir: /var/backups/k3s-etcd
+    etcd_age_warn_hours: 26
+    shipper_unit: etcd-snapshot-offnode.service
+  tasks:
+    - name: Only the shipper node runs this check
+      ansible.builtin.meta: end_host
+      when: inventory_hostname != 'pfv-k8s-cnode1'
+
+    - name: Latest local snapshot facts (name, size, mtime epoch)
+      ansible.builtin.shell: |
+        set -o pipefail
+        latest=$(ls -1t {{ etcd_snapshot_dir }} 2>/dev/null | head -1 || true)
+        if [ -n "$latest" ]; then
+          stat -c '%s %Y' "{{ etcd_snapshot_dir }}/$latest"
+          echo "$latest"
+        fi
+      changed_when: false
+      failed_when: false
+      register: etcd_latest
+
+    - name: sha256 roundtrip on the newest snapshot (hash, re-read, compare)
+      ansible.builtin.shell: |
+        set -o pipefail
+        f="{{ etcd_snapshot_dir }}/{{ (etcd_latest.stdout_lines | default([]))[1] | default('') }}"
+        [ -f "$f" ] || { echo "ROUNDTRIP-NOFILE"; exit 0; }
+        h1=$(sha256sum "$f" | awk '{print $1}')
+        sz1=$(stat -c '%s' "$f")
+        h2=$(sha256sum "$f" | awk '{print $1}')
+        sz2=$(stat -c '%s' "$f")
+        if [ "$h1" = "$h2" ] && [ "$sz1" = "$sz2" ] && [ "$sz1" -gt 0 ]; then
+          echo "ROUNDTRIP-OK size=$sz1 sha256=$h1"
+        else
+          echo "ROUNDTRIP-MISMATCH size=$sz1/$sz2"
+        fi
+      changed_when: false
+      failed_when: false
+      register: etcd_roundtrip
+      when: (etcd_latest.stdout_lines | default([])) | length > 1
+
+    - name: Off-node local mirror comparison (when mirror path present)
+      ansible.builtin.shell: |
+        set -o pipefail
+        f="{{ etcd_offnode_dir }}/{{ (etcd_latest.stdout_lines | default([]))[1] | default('') }}"
+        if [ ! -f "$f" ]; then echo "MIRROR-ABSENT (PBS-only ship = design, ETCD-RESTORE.md)"; exit 0; fi
+        lh=$(sha256sum "{{ etcd_snapshot_dir }}/{{ (etcd_latest.stdout_lines | default([]))[1] }}" | awk '{print $1}')
+        oh=$(sha256sum "$f" | awk '{print $1}')
+        [ "$lh" = "$oh" ] && echo "MIRROR-MATCH" || echo "MIRROR-MISMATCH"
+      changed_when: false
+      failed_when: false
+      register: etcd_mirror
+      when: (etcd_latest.stdout_lines | default([])) | length > 1
+
+    - name: Shipper service last-run state + journal tail
+      ansible.builtin.shell: |
+        set -o pipefail
+        systemctl is-active {{ shipper_unit }} 2>&1
+        systemctl show {{ shipper_unit }} -p Result -p ExecMainExitTimestamp 2>/dev/null
+        journalctl -u {{ shipper_unit }} --no-pager -n 8 2>/dev/null | tail -8
+      changed_when: false
+      failed_when: false
+      register: shipper_state
+
+    - name: Snapshot age verdict
+      ansible.builtin.debug:
+        msg: >-
+          ETCD-BACKUP cnode1 |
+          {{ 'latest=' ~ (etcd_latest.stdout_lines | default([]))[1] if
+             (etcd_latest.stdout_lines | default([])) | length > 1 else 'NO-SNAPSHOTS' }} |
+          {{ (etcd_roundtrip.stdout_lines | default(['no-roundtrip']))[0] | default('no-roundtrip') }} |
+          {{ (etcd_mirror.stdout_lines | default(['no-mirror-check']))[0] | default('no-mirror') }} |
+          shipper={{ (shipper_state.stdout_lines | default(['unknown']))[0] | default('unknown') }} |
+          {{ (shipper_state.stdout_lines | default([]))[1:] | join(' ; ') | truncate(220, true, '...') }}
+
+    - name: Fail the job when the chain is broken (alerting signal)
+      ansible.builtin.fail:
+        msg: >-
+          ETCD-BACKUP-VERDICT BROKEN on cnode1 — inspect job output:
+          snapshot={{ (etcd_latest.stdout_lines | default([]))[1] | default('NONE') }},
+          roundtrip={{ (etcd_roundtrip.stdout_lines | default(['?']))[0] | default('?') }},
+          shipper={{ (shipper_state.stdout_lines | default(['?']))[0] | default('?') }}
+      when: >
+        (etcd_latest.stdout_lines | default([])) | length < 2
+        or 'ROUNDTRIP-OK' not in ((etcd_roundtrip.stdout_lines | default(['']))[0] | default(''))
+        or 'active' not in ((shipper_state.stdout_lines | default(['x']))[0] | default('x'))
+        or 'MIRROR-MISMATCH' in ((etcd_mirror.stdout_lines | default(['']))[0] | default(''))

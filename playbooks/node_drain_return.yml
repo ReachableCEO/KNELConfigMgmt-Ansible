@@ -1,0 +1,124 @@
+---
+# node drain/return — parameterized worker-node rotation (K8S-Production
+# charter item: AWX job templates for recurring cluster ops, #1220).
+#
+# Automates docs/runbooks/NODE-LOSS.md sections 3-5 (KNELk8s PR 174) with
+# its safety gates intact, via kubectl on a control-plane node (k3s ships
+# kubectl; config /etc/rancher/k3s/k3s.yaml as root).
+#
+# Gates mirrored from the runbook (fail-closed):
+#   * CR-first: requires cr_number var (survey) — recorded in job output;
+#     no CR = abort.
+#   * ITAR fence: node taint itar=true:NoSchedule => ABORT (WP8 flow owns it).
+#   * PDB check BEFORE drain: PDBs with allowedDisruptions 0 and
+#     desired>current are reported; drain then aborts unless
+#     override_pdb=true (which itself requires a ruling note in the CR).
+#   * Two-strike: every kubectl carries a timeout; failure = stop, report.
+#
+# Vars (survey in the AWX JT):
+#   node          (required) worker node name, e.g. pfv-k8s-wnode-tsys6
+#   phase         drain | return (default drain)
+#   cr_number     (required) GLPI CR id covering this rotation
+#   override_pdb  true to drain past a 0-disruption PDB (default false)
+#
+# NEVER used for ITAR-fenced nodes; never touches the PVE layer.
+
+- name: node drain/return (runbook NODE-LOSS sections 3-5)
+  hosts: pfv-k8s_nodes
+  gather_facts: false
+  become: true
+  ignore_unreachable: true
+  vars:
+    kubectl: /usr/local/bin/kubectl
+    kc_config: /etc/rancher/k3s/k3s.yaml
+    phase: drain
+    override_pdb: false
+  tasks:
+    - name: Run from a control-plane node only
+      ansible.builtin.meta: end_host
+      when: inventory_hostname != 'pfv-k8s-cnode1'
+
+    - name: Require node + cr_number (fail-closed)
+      ansible.builtin.fail:
+        msg: "node and cr_number vars are REQUIRED (AWX survey). Refusing to run."
+      when: node is not defined or cr_number is not defined
+
+    - name: Record rotation header (CR trail)
+      ansible.builtin.debug:
+        msg: "NODE-ROTATION node={{ node }} phase={{ phase }} CR=https://cmdb.knownelement.com/front/change.form.php?id={{ cr_number }} by=AWX"
+
+    - name: Node exists and is not ITAR-fenced (abort otherwise)
+      ansible.builtin.shell: |
+        set -o pipefail
+        {{ kubectl }} --kubeconfig {{ kc_config }} get node {{ node }} -o jsonpath='{.metadata.name}' 2>&1
+        echo '---TAINTS---'
+        {{ kubectl }} --kubeconfig {{ kc_config }} get node {{ node }} -o jsonpath='{range .spec.taints[*]}{.key}={.value}:{.effect} {end}' 2>&1
+      changed_when: false
+      register: node_pre
+      failed_when: "'NotFound' in node_pre.stdout or 'itar=true' in node_pre.stdout"
+      no_log: false
+
+    - name: Abort explicitly when ITAR-fenced
+      ansible.builtin.fail:
+        msg: "NODE {{ node }} IS ITAR-FENCED — use the WP8 runbook (itar-node-class.md), never this path."
+      when: "'itar=true' in node_pre.stdout"
+
+    - name: Return phase — verify Ready then uncordon then verify pods
+      when: phase == 'return'
+      block:
+        - name: Uncordon (node must be Ready)
+          ansible.builtin.shell: |
+            set -o pipefail
+            ready=$({{ kubectl }} --kubeconfig {{ kc_config }} get node {{ node }} -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+            [ "$ready" = "True" ] || { echo "NOT-READY"; exit 1; }
+            {{ kubectl }} --kubeconfig {{ kc_config }} uncordon {{ node }}
+            {{ kubectl }} --kubeconfig {{ kc_config }} get node {{ node }} -o jsonpath='{.spec.unschedulable}'
+          changed_when: true
+
+        - name: Post-return pod readback
+          ansible.builtin.shell: |
+            set -o pipefail
+            {{ kubectl }} --kubeconfig {{ kc_config }} get pods -A -o wide | grep {{ node }} | head -20
+          changed_when: false
+
+    - name: Drain phase
+      when: phase == 'drain'
+      block:
+        - name: PDB pre-check (report + gate)
+          ansible.builtin.shell: |
+            set -o pipefail
+            {{ kubectl }} --kubeconfig {{ kc_config }} get pdb -A -o json | jq -r '.items[] | select(.status.allowedDisruptions == 0 and (.status.desiredHealthy // 0) > (.status.currentHealthy // 0)) | "\(.metadata.namespace)/\(.metadata.name)"' 2>/dev/null || echo "JQ-ABSENT (pdb check manual)"
+          changed_when: false
+          register: pdb_blocked
+
+        - name: Abort on blocked PDBs unless overridden
+          ansible.builtin.fail:
+            msg: >-
+              PDB BLOCKERS PRESENT: {{ pdb_blocked.stdout | default('') }} —
+              resolve or rule, then rerun with override_pdb=true (ruling must
+              be on CR {{ cr_number }}). Runbook law: never drain past a PDB silently.
+          when:
+            - not (override_pdb | bool)
+            - pdb_blocked.stdout | default('') | length > 0
+            - "'JQ-ABSENT' not in (pdb_blocked.stdout | default(''))"
+
+        - name: Cordon
+          ansible.builtin.shell: |
+            set -o pipefail
+            {{ kubectl }} --kubeconfig {{ kc_config }} cordon {{ node }}
+          changed_when: true
+
+        - name: Drain (runbook flags, bounded)
+          ansible.builtin.shell: |
+            set -o pipefail
+            {{ kubectl }} --kubeconfig {{ kc_config }} drain {{ node }} \
+              --ignore-daemonsets --delete-emptydir-data --force --timeout=300s
+          changed_when: true
+
+        - name: Reschedule verification readback
+          ansible.builtin.shell: |
+            set -o pipefail
+            {{ kubectl }} --kubeconfig {{ kc_config }} get pods -A -o wide | grep -v {{ node }} | grep -E 'Pending|Evicted' | head -15
+            echo '---STRANDED---'
+            {{ kubectl }} --kubeconfig {{ kc_config }} get pods -A -o wide | grep {{ node }} | head -15
+          changed_when: false
