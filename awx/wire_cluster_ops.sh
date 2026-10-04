@@ -124,14 +124,18 @@ survey "$JT_UPGR" "$(jq -n \
     survey_spec:{"name":"","description":"Target version (optional pre-roll pin audit)","spec":[
       {"type":"text","question_name":"Target k3s version","question_description":"e.g. v1.37.1+k3s1 — pin audit fails on mismatch","variable":"target_version","required":false,"default":""}]}}')"
 
-# 3. Daily schedule for the etcd backup verify (disabled until UAT)
+# 3. Daily schedule for the etcd backup verify (disabled until UAT).
+# rrule encoding: this AWX (24.6.1) rejects zone-name DTSTART ("naive
+# datetime" 400); the working fleet convention is CT-as-UTC under CDT
+# (cf. "fleet-ping daily 0630 CT" = DTSTART:20260927T113000Z). 06:20 CDT
+# = 11:20 UTC; shifts an hour earlier in CST, same as fleet-ping.
 if [ "$SCHEDULE_ENABLED" = "true" ]; then
   SCHED_BODY=$(jq -n --argjson jt "$JT_ETCD" \
-    '{name:"daily etcd backup verify 0620 CT", rrule:"DTSTART:20261005T062000 America/Chicago RRULE:FREQ=DAILY;INTERVAL=1",
+    '{name:"daily etcd backup verify 0620 CT", rrule:"DTSTART:20261005T112000Z RRULE:FREQ=DAILY;INTERVAL=1",
       unified_job_template:$jt, enabled:true}')
 else
   SCHED_BODY=$(jq -n --argjson jt "$JT_ETCD" \
-    '{name:"daily etcd backup verify 0620 CT", rrule:"DTSTART:20261005T062000 America/Chicago RRULE:FREQ=DAILY;INTERVAL=1",
+    '{name:"daily etcd backup verify 0620 CT", rrule:"DTSTART:20261005T112000Z RRULE:FREQ=DAILY;INTERVAL=1",
       unified_job_template:$jt, enabled:false}')
 fi
 SCHED_ID=$(upsert "daily etcd backup verify 0620 CT" "/schedules/?unified_job_template=$JT_ETCD" "$SCHED_BODY")
