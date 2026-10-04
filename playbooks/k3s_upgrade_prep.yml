@@ -1,0 +1,107 @@
+---
+# k3s upgrade pre-flight — report-only gate before a version roll
+# (K8S-Production charter item: AWX job templates for recurring cluster
+# ops, #1220). Mirrors docs/runbooks/UPGRADE-PATH.md step 1 (KNELk8s
+# PR 174) — the machine-checkable parts only:
+#
+#   1. Version pins audit: installed k3s version on every pfv_k8s_nodes
+#      member vs target_version var (the env.sh K3S_VERSION pin is a
+#      repo-side PR — reported as a HUMAN gate, not checked here).
+#   2. CRD/chart compatibility surface: dump every CRD's served
+#      apiVersions + the pinned chart/manifest components present
+#      (vcluster, flux gotk) for the support-matrix pass.
+#   3. Snapshot-freshness gate: newest on-node etcd snapshot age per
+#      control node (UPGRADE-PATH safety gate 2: fresh snapshot before
+#      any roll; the off-node shipper trail is in etcd_backup_verify).
+#   4. ci-green: Gitea CI status of the version-bump PR is a REPO-side
+#      human gate — this job prints the reminder line, it cannot see
+#      Gitea from the nodes.
+#
+# READ-ONLY: no installs, no applies, no restarts. The actual roll stays
+# on the UPGRADE-PATH card (control plane one node at a time).
+
+- name: k3s upgrade pre-flight (report-only)
+  hosts: pfv_k8s_nodes
+  gather_facts: false
+  become: true
+  ignore_unreachable: true
+  vars:
+    etcd_snapshot_dir: /var/lib/rancher/k3s/server/db/snapshots
+    etcd_age_warn_hours: 26
+  tasks:
+    - name: Installed k3s version
+      ansible.builtin.command: k3s --version
+      changed_when: false
+      failed_when: false
+      register: k3s_ver
+
+    - name: Newest etcd snapshot age (control nodes)
+      ansible.builtin.shell: |
+        set -o pipefail
+        latest=$(ls -1t {{ etcd_snapshot_dir }} 2>/dev/null | head -1 || true)
+        if [ -n "$latest" ]; then
+          ageh=$(( ( $(date +%s) - $(stat -c %Y "{{ etcd_snapshot_dir }}/$latest") ) / 3600 ))
+          echo "snapshot=$latest age_hours=$ageh"
+        else
+          echo "snapshot=NONE"
+        fi
+      changed_when: false
+      failed_when: false
+      register: snap_age
+
+    - name: CRD served apiVersions surface (control nodes only)
+      ansible.builtin.shell: |
+        set -o pipefail
+        {{ '/usr/local/bin/kubectl' }} --kubeconfig /etc/rancher/k3s/k3s.yaml get crds -o json 2>/dev/null \
+          | jq -r '.items[] | "\(.metadata.name): \([.spec.versions[] | select(.served==true) | .name] | join(","))"' \
+          | sort | head -60 || echo "CRD-DUMP-UNAVAILABLE"
+      changed_when: false
+      failed_when: false
+      register: crd_surface
+      when: inventory_hostname == 'pfv-k8s-cnode1'
+
+    - name: Pinned component versions present on cluster (cnode1)
+      ansible.builtin.shell: |
+        set -o pipefail
+        k='/usr/local/bin/kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml'
+        echo '--- flux gotk components ---'
+        $k -n flux-system get deploy -o custom-columns=NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image 2>/dev/null | head -12
+        echo '--- contender-a vcluster chart markers ---'
+        $k get deploy -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image 2>/dev/null | grep -iE 'vcluster|kube-rbac-proxy' | head -8
+      changed_when: false
+      failed_when: false
+      register: pinned_components
+      when: inventory_hostname == 'pfv-k8s-cnode1'
+
+    - name: Pre-flight report line (per node)
+      ansible.builtin.debug:
+        msg: >-
+          UPGRADE-PREFLIGHT {{ inventory_hostname }} |
+          {{ (k3s_ver.stdout_lines | default(['k3s-unknown']))[0] | default('k3s-unknown') }} |
+          {{ (snap_age.stdout_lines | default(['snapshot=?']))[0] | default('snapshot=?') }} |
+          target={{ target_version | default('UNSET (survey)') }}
+
+    - name: CRD + component surface echo (cnode1)
+      ansible.builtin.debug:
+        msg: "{{ (crd_surface.stdout_lines + pinned_components.stdout_lines) | default([]) }}"
+      when: inventory_hostname == 'pfv-k8s-cnode1'
+
+    - name: Human-gate reminder (always last)
+      ansible.builtin.debug:
+        msg: >-
+          HUMAN GATES NOT CHECKED HERE: env.sh K3S_VERSION pin bump = PR
+          (repo), ci green on that PR = Gitea, off-node snapshot shipped =
+          etcd_backup_verify job. All three must hold before the roll
+          (UPGRADE-PATH.md safety gates 1-3).
+
+    - name: Gate-fail when target is set and a node is off-pin
+      ansible.builtin.fail:
+        msg: >-
+          UPGRADE-PREFLIGHT PIN-MISMATCH on {{ inventory_hostname }}:
+          installed [{{ (k3s_ver.stdout_lines | default(['?']))[0] | default('?') }}]
+          vs target [{{ target_version }}] — expected mid-roll, ABNORMAL
+          pre-roll. Investigate before the window.
+      when:
+        - target_version is defined
+        - k3s_ver.stdout is defined
+        - target_version not in k3s_ver.stdout
