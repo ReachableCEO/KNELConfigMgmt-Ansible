@@ -1,0 +1,91 @@
+---
+# glpi_agent_deploy.yml — deploy/refresh the GLPI inventory agent (D12 waves 2-3)
+#
+# Tracking: https://projects.knownelement.com/issues/1348
+# Change request: https://cmdb.knownelement.com/front/change.form.php?id=351
+#
+# Pattern (discovered from the 37 agents already reporting into GLPI, Software
+# definitions #114/#1170/#2199/#6283): upstream glpi-agent 1.19 posting
+# inventories to https://cmdb.knownelement.com. This playbook pins the upstream
+# release artifact (github release .deb, sha256-enforced) rather than an apt
+# channel — the pin moves by editing glpi_agent_deb_url + glpi_agent_deb_sha256,
+# then re-running the template.
+#
+# Runs via AWX only (D11 — no direct SSH deploys anywhere). Founder-gated
+# hosts are excluded at job launch (limit field), never inside this playbook.
+
+- name: GLPI agent — deploy pinned release and post first inventory
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    glpi_agent_server: "https://cmdb.knownelement.com"
+    glpi_agent_deb_url: "https://github.com/glpi-project/glpi-agent/releases/download/1.19/glpi-agent_1.19-1_all.deb"
+    glpi_agent_deb_sha256: "86e3ff59d27af43849601e8eba86d79324e452d011a5d25954eca322b5e73d36"
+    glpi_agent_expected_version: "1.19"
+  pre_tasks:
+    - name: Fail fast on non-Debian families (this playbook is apt-only)
+      ansible.builtin.fail:
+        msg: >-
+          glpi-agent-deploy is apt/Debian-family only;
+          {{ ansible_facts['os_family'] }} needs its own pattern
+      when: ansible_facts['os_family'] != "Debian"
+
+  tasks:
+    - name: Ensure conf.d directory exists
+      ansible.builtin.file:
+        path: /etc/glpi-agent/conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Fleet agent configuration drop-in (server endpoint)
+      ansible.builtin.copy:
+        dest: /etc/glpi-agent/conf.d/00-knel-fleet.cfg
+        content: |
+          # Managed by AWX template glpi-agent-deploy (KNELIAC repo) — do not edit
+          server = {{ glpi_agent_server }}
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart glpi-agent
+
+    - name: Fetch pinned glpi-agent .deb (checksum enforced)
+      ansible.builtin.get_url:
+        url: "{{ glpi_agent_deb_url }}"
+        dest: /tmp/glpi-agent_pinned.deb
+        mode: "0644"
+        checksum: "sha256:{{ glpi_agent_deb_sha256 }}"
+        timeout: 180
+
+    - name: Install pinned glpi-agent package
+      ansible.builtin.apt:
+        deb: /tmp/glpi-agent_pinned.deb
+        state: present
+      register: glpi_agent_install
+
+    - name: Enable and start glpi-agent service
+      ansible.builtin.systemd:
+        name: glpi-agent
+        enabled: true
+        state: started
+
+    - name: Post an immediate first/refresh inventory (one-shot)
+      ansible.builtin.command:
+        cmd: /usr/bin/glpi-agent --inventory
+      when: glpi_agent_install is changed
+      changed_when: true
+
+    - name: Assert installed version matches the pinned release
+      ansible.builtin.command:
+        cmd: glpi-agent --version
+      register: glpi_agent_version
+      changed_when: false
+      failed_when: glpi_agent_expected_version not in glpi_agent_version.stdout
+
+  handlers:
+    - name: Restart glpi-agent
+      ansible.builtin.systemd:
+        name: glpi-agent
+        state: restarted
