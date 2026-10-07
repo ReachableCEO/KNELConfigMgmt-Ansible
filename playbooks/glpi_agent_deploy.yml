@@ -63,19 +63,18 @@
       ansible.builtin.apt:
         deb: /tmp/glpi-agent_pinned.deb
         state: present
-      register: glpi_agent_install
+      notify: Restart glpi-agent
+
+    - name: Set forcerun state so the next service (re)start inventories immediately
+      ansible.builtin.command:
+        cmd: /usr/bin/glpi-agent --set-forcerun
+      changed_when: false
 
     - name: Enable and start glpi-agent service
       ansible.builtin.systemd:
         name: glpi-agent
         enabled: true
         state: started
-
-    - name: Post an immediate first/refresh inventory (one-shot)
-      ansible.builtin.command:
-        cmd: /usr/bin/glpi-agent --inventory
-      when: glpi_agent_install is changed
-      changed_when: true
 
     - name: Assert installed version matches the pinned release
       ansible.builtin.command:
