@@ -1,0 +1,91 @@
+# lane-chain-map.tsv — D34 chain-of-record registry (PILLAR-LAW section 12, D34).
+# The authoritative repo -> owning lane -> builder_ic / reviewer_ic / manager
+# triple for every guarded repo. The mechanical enforcers READ THIS FILE:
+#   - .gitea/workflows/d34-chain-author-check.yml (CI author-class check,
+#     required status context "d34 / chain-author-check (pull_request)")
+#   - hooks/zcode/writer-lock.sh (dispatch seam BUILDER line validation)
+#   - scripts/conformance-audit.sh (checks f/g: author-class + manager-merge)
+# Columns (TAB-separated; fields never contain tabs):
+#   col1 repo              org/repo on git.knownelement.com
+#   col2 owning_lane       lane of record (org chart, PILLAR-LAW section 12)
+#   col3 builder_ic        the ONLY PR-author identity class for this repo
+#   col4 reviewer_ic       in-depth technical reviewer
+#   col5 manager           reviews + merges (merged_by must be this identity)
+#   col6 merge_surfaces    guarded (PR-only) branch names, comma-separated
+#   col7 ownership_review  yes = lane ownership NOT settled (founder question
+#                          filed); enforcement DEFERRED (check warns, passes)
+#   col8 mode              enforce | deferred | exception
+#   col9 exception_ref     for mode=exception (BREAK-GLASS): full clickable
+#                          ticket URL + expiry=YYYY-MM-DD; the named identity
+#                          in col3 may author for the exception window only.
+#                          Rare, audited, founder-visible — never a bypass.
+# Semantics: a mapped enforce-row repo FAILS its author-class check unless
+# the PR author login == col3 (or an unexpired exception row names them).
+# An UNMAPPED guarded repo fails closed (mirror of repo-ticket-map.tsv).
+# Seeded 2026-10-09 from PROBED ground truth (D33): branch protections read
+# live via the Gitea API (62 guarded repos across KNEL/TSYSGroupCorporate/PDH),
+# lane chains from the CMMC confirmation matrix (2026-10-07) + org chart;
+# observed authorship cross-checked (last merged PRs per repo).
+# Work item: https://projects.knownelement.com/issues/966 (D34 wave)
+KNEL/awx-config	sre	sre-builder-ic	sre-reviewer-ic	sre-manager	release,main	no	enforce	-
+KNEL/KNELAccessRoster	techcompliance	techcompliance-builder-ic	techcompliance-reviewer-ic	techcompliance-manager	main	no	enforce	-
+KNEL/KNELAgentIdentityProvisioning	coo-governance				release,master	yes	deferred	-
+KNEL/KNELAptSatellite	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELAwx	sre	sre-builder-ic	sre-reviewer-ic	sre-manager	release,main	no	enforce	-
+KNEL/KNELBackups	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNEL-bizopprodplan	coo-governance				release,main	yes	deferred	-
+KNEL/KNELBMS	facilities	facilities-builder-ic	facilities-reviewer-ic	facilities-manager	master,beta,prod	no	enforce	-
+KNEL/KNELBuildDemo	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELCa	seceng	sec-builder-ic	sec-reviewer-ic	sec-manager	release,main	no	enforce	-
+KNEL/KNELCloudron	sre	sre-builder-ic	sre-reviewer-ic	sre-manager	release,main	no	enforce	-
+KNEL/KNELCompliance	techcompliance	techcompliance-builder-ic	techcompliance-reviewer-ic	techcompliance-manager	release,main	no	enforce	-
+KNEL/KNELContracts	techcompliance	techcompliance-builder-ic	techcompliance-reviewer-ic	techcompliance-manager	main	no	enforce	-
+KNEL/KNELDocPipeline-Server	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELDoorman	facilities	facilities-builder-ic	facilities-reviewer-ic	facilities-manager	release,dev	no	enforce	-
+KNEL/KNELFacilities	facilities	facilities-builder-ic	facilities-reviewer-ic	facilities-manager	release,main	no	enforce	-
+KNEL/KNELfarm-manager	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELIAC	sre	sre-builder-ic	sre-reviewer-ic	sre-manager	release,main	no	enforce	-
+KNEL/KNELInventory	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELk8s	engops	engops-builder-ic	engops-reviewer-ic	engops-manager	release,main	no	enforce	-
+KNEL/KNELKumaGlpiBridge	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELLegacyTechopsDocumentation	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELMailgateway	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELMonitoring	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELNetbird	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELNetinfra	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELNetworkDeviceConfigs	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELoam-probes	techops	ic-builder	ic-reviewer	techops-manager	release,master	no	enforce	-
+KNEL/KNELPDF	sre	sre-builder-ic	sre-reviewer-ic	sre-manager	release,master	no	enforce	-
+KNEL/KNELPerfHub	perf	perf-builder-ic	perf-reviewer-ic	perf-manager	release,main	no	enforce	-
+KNEL/KNELPerf	perf	perf-builder-ic	perf-reviewer-ic	perf-manager	release,main	no	enforce	-
+KNEL/KNELPFVCluster	sre	sre-builder-ic	sre-reviewer-ic	sre-manager	release,main	no	enforce	-
+KNEL/KNELpfvhaProxy	techops	ic-builder	ic-reviewer	techops-manager	release,master	no	enforce	-
+KNEL/KNELPveConfigs	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELScreeningBaseline	techcompliance	techcompliance-builder-ic	techcompliance-reviewer-ic	techcompliance-manager	release,main	no	enforce	-
+KNEL/KNELSecretsManager	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELSecurityOnion	seceng	sec-builder-ic	sec-reviewer-ic	sec-manager	release,main	no	enforce	-
+KNEL/KNELServerBuild	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELShellFramework	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELSiem	seceng	sec-builder-ic	sec-reviewer-ic	sec-manager	release,main	no	enforce	-
+KNEL/KNELSiterSolar	perf	perf-builder-ic	perf-reviewer-ic	perf-manager	release,main	no	enforce	-
+KNEL/KNELSuborbital	coo-governance				release,main	yes	deferred	-
+KNEL/KNEL-SwEng-Platform-ETL-GIS-Inbox	engops	engops-builder-ic	engops-reviewer-ic	engops-manager	release,main	no	enforce	-
+KNEL/KNEL-SwEng-Platform-ETL-GIS-Load	engops	engops-builder-ic	engops-reviewer-ic	engops-manager	release,main	no	enforce	-
+KNEL/KNEL-SwEng-Platform-ETL-GIS-Process	engops	engops-builder-ic	engops-reviewer-ic	engops-manager	release,main	no	enforce	-
+KNEL/KNEL-SwEng-Platform-ETL-Weather-Inbox	engops	engops-builder-ic	engops-reviewer-ic	engops-manager	release,main	no	enforce	-
+KNEL/KNEL-SwEng-Platform-ETL-Weather-Load	engops	engops-builder-ic	engops-reviewer-ic	engops-manager	release,main	no	enforce	-
+KNEL/KNEL-SwEng-Platform-ETL-Weather-Process	engops	engops-builder-ic	engops-reviewer-ic	engops-manager	release,main	no	enforce	-
+KNEL/KNEL-SwEng-Platform-GIS	engops	engops-builder-ic	engops-reviewer-ic	engops-manager	release,main	no	enforce	-
+KNEL/KNELTaxStack	techcompliance	techcompliance-builder-ic	techcompliance-reviewer-ic	techcompliance-manager	release,main	no	enforce	-
+KNEL/KNEL-TSYSDevStack-SupportStack-Cloudron	engops	engops-builder-ic	engops-reviewer-ic	engops-manager	release,main	no	enforce	-
+KNEL/KNEL-TSYSDevStack-SupportStack-Lifecycle	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNEL-TSYSDevStack-SupportStack-LocalWorkstation	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNEL-TSYSDevStack-Toolboxes	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+KNEL/KNELVsCodeProfiles	techops	ic-builder	ic-reviewer	techops-manager	release,main	no	enforce	-
+PDH/PDHSITET	pdh				master,beta,prod	yes	deferred	-
+PDH/PDHSITEY	pdh				master,beta,prod	yes	deferred	-
+TSYSGroupCorporate/COO-STATE-MIRROR	coo-governance				master	yes	deferred	-
+TSYSGroupCorporate/StakeholderRelations	coo-governance				main	yes	deferred	-
+TSYSGroupCorporate/tsysgroup-bizopprodplan	coo-governance				main	yes	deferred	-
+TSYSGroupCorporate/TSYSOS	coo-governance				master	yes	deferred	-
+TSYSGroupCorporate/tsysstaticsites	coo-governance				master	yes	deferred	-

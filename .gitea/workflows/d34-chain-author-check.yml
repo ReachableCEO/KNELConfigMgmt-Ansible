@@ -1,0 +1,21 @@
+# d34-chain-author-check — D34 author-class gate (PILLAR-LAW section 12, D34).
+# Required status context on guarded branches:
+#   "d34 / chain-author-check (pull_request)"
+# Reads registry/lane-chain-map.tsv in-repo; fails the PR if the author
+# login is not the mapped builder_ic (or an explicit unexpired break-glass
+# exception row — documented, rare, audited; never a silent bypass).
+# Seed this file (plus a snapshot of registry/lane-chain-map.tsv) into
+# guarded repos via scripts/seed-d34-workflow.sh (per-lane builder-ic PRs).
+name: d34
+
+on:
+  pull_request:
+
+jobs:
+  chain-author-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+      - name: D34 author-class check
+        run: bash scripts/chain-author-check.sh
