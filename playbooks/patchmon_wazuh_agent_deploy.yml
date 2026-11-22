@@ -17,10 +17,11 @@
 #     PatchMon 1.0.0 API on first execution; the task fails loudly on any
 #     non-2xx rather than guessing onward (CR 413 evidence loop).
 #
-# WAZUH LEG STATUS (2026-11-22): no Wazuh manager exists in the estate
-# (no GLPI CI, no DNS, no vault item). Playbook FAILS FAST with a clear
-# message unless wazuh_manager is provided; do not run the Wazuh leg until
-# the manager CR lands.
+# WAZUH LEG STATUS (2026-11-22 PM): manager LIVE-CONFIRMED at tsys-siem.knel.net
+# (100.72.35.113; API 55000 auth-challenge, agent ports 1514/1515 open). VM is
+# role-named 'siem' — name-probes for 'wazuh' missed it. CAVEAT: manager API
+# version unverified (needs auth) — if manager < 4.9.2, align the agent pin
+# below before fleet rollout.
 
 - name: PatchMon enroll + Wazuh agent (fleet minus pfv-bms)
   hosts: all
@@ -29,7 +30,7 @@
   vars:
     patchmon_api_url: ""          # e.g. https://patchmon.knownelement.com
     patchmon_api_token: ""        # JWT service token (launch-time injection)
-    wazuh_manager: ""             # EMPTY until the Wazuh manager CR lands
+    wazuh_manager: "tsys-siem.knel.net"  # live-confirmed 2026-11-22 (founder intel + port probe)
     wazuh_version: "4.9.2"
     wazuh_deb_url: "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.9.2-1_amd64.deb"
     wazuh_deb_sha256: "f57d8ca0a19a90b623de935f8aab18434b37e7b952b49e8c42714e016c6160f2"
@@ -48,12 +49,12 @@
         msg: "patchmon_api_url and patchmon_api_token are required launch-time extra vars"
       when: patchmon_api_url | length == 0 or patchmon_api_token | length == 0
 
-    - name: Warn-and-stop on Wazuh leg until a manager exists (CR 413 phase 2)
+    - name: Guard on Wazuh manager target (skip leg with wazuh_skip=true)
       ansible.builtin.fail:
         msg: >-
-          No Wazuh manager is provisioned in the estate (RD#1400 gap).
-          Provision the manager first, then relaunch with wazuh_manager set.
-          PatchMon leg may be run alone by setting wazuh_skip=true.
+          wazuh_manager is empty. Manager is normally tsys-siem.knel.net
+          (live-confirmed 2026-11-22). For a PatchMon-only run set wazuh_skip=true;
+          for a different manager, override wazuh_manager at launch.
       when: wazuh_manager | length == 0 and not (wazuh_skip | default(false) | bool)
 
   tasks:
