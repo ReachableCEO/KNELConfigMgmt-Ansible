@@ -51,7 +51,7 @@ jt_payload=$(cat <<EOF
   "forks": 10,
   "limit": "!pfv-bms*",
   "verbosity": 1,
-  "extra_vars": "{\"wazuh_skip\": true}",
+  "extra_vars": "{\"wazuh_skip\": false}",
   "ask_variables_on_launch": true,
   "survey_enabled": true,
   "survey_spec": {
@@ -69,12 +69,12 @@ jt_payload=$(cat <<EOF
         "default": ""
       },
       {
-        "question_name": "Skip Wazuh leg (no manager yet)",
-        "question_description": "PatchMon-only run until the Wazuh manager CR lands",
+        "question_name": "Skip Wazuh leg (PatchMon-only run)",
+        "question_description": "Manager tsys-siem.knel.net is live; skip only for PatchMon-only rollout",
         "required": true,
         "type": "boolean",
         "variable": "wazuh_skip",
-        "default": true
+        "default": false
       }
     ]
   }
