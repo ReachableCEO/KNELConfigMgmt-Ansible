@@ -24,10 +24,16 @@
 # Manager version 4.14.7-1 verified on-host (AWX ad-hoc job 1724:
 # wazuh-control + apt-cache policy). Agent pin realigned 4.9.2 -> 4.14.7-1
 # to MATCH THE MANAGER (pool carries 4.14.8/9/10 — do not chase latest).
-# Pin provenance: vendor dists/stable binary-amd64 Packages metadata,
-# fetched 2026-11-23 (sha256 5276281b62e887065ecc14d4463cea529cf418529538c8
-# edd6769c9ec550213f; 13,222,832 B). Pin moves by editing wazuh_version,
-# wazuh_deb_url, wazuh_deb_sha256, wazuh_expected_version together.
+# Vendor publishes NO 4.14.7 ARM builds — arm64/armhf pools resume at
+# 4.14.10-1, so ARM hosts dual-pin 4.14.10-1 (skew accepted: manager
+# upgrade to 4.14.10-1 is a separate prod change under CR 413 followup;
+# manager >= agent holds in the interim). Pin provenance per arch, vendor
+# dists/stable binary-<arch> Packages metadata fetched 2026-11-24:
+#   amd64  4.14.7-1   5276281b62e887065ecc14d4463cea529cf418529538c8edd6769c9ec550213f  13,222,832 B
+#   arm64  4.14.10-1  641e5f30cfa8714e387cf6efcce00d91c0f152dcabc34e868a813b55f6a6aedf  7,570,270 B
+#   armhf  4.14.10-1  6a8e34d05683a10cc164c9621379de75a9126efd3297541ba38ea3f00b4a572c  6,679,544 B
+# Pin moves by editing wazuh_amd64_version / wazuh_arm_version and the
+# matching wazuh_deb_sha256 entries together (URLs resolve per-arch).
 
 - name: PatchMon enroll + Wazuh agent (fleet minus pfv-bms)
   hosts: all
@@ -39,10 +45,12 @@
     patchmon_skip: false          # true = Wazuh-only run, PatchMon leg skipped
     wazuh_manager: "tsys-siem.knel.net"  # live-confirmed 2026-11-22 (founder intel + port probe)
     wazuh_skip: false             # true = PatchMon-only run, Wazuh leg skipped
-    wazuh_version: "4.14.7"
-    wazuh_deb_url: "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.7-1_amd64.deb"
-    wazuh_deb_sha256: "5276281b62e887065ecc14d4463cea529cf418529538c8edd6769c9ec550213f"
-    wazuh_expected_version: "4.14.7"
+    wazuh_amd64_version: "4.14.7"      # matches manager build (4.14.7-1)
+    wazuh_arm_version: "4.14.10"       # vendor floor for ARM (no 4.14.7 exists)
+    wazuh_deb_sha256:
+      x86_64: "5276281b62e887065ecc14d4463cea529cf418529538c8edd6769c9ec550213f"
+      aarch64: "641e5f30cfa8714e387cf6efcce00d91c0f152dcabc34e868a813b55f6a6aedf"
+      armv7l: "6a8e34d05683a10cc164c9621379de75a9126efd3297541ba38ea3f00b4a572c"
 
   pre_tasks:
     - name: Fail fast on non-Debian families (apt-only playbook)
@@ -116,11 +124,20 @@
         - wazuh_manager | length > 0
         - not (wazuh_skip | bool)
 
+    - name: Wazuh — resolve pinned agent deb URL for this architecture
+      ansible.builtin.set_fact:
+        wazuh_deb_url: "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_{{ (wazuh_amd64_version if ansible_facts['machine'] == 'x86_64' else wazuh_arm_version) }}-1_{{ {'x86_64': 'amd64', 'aarch64': 'arm64', 'armv7l': 'armhf'}[ansible_facts['machine']] }}.deb"
+      when:
+        - wazuh_manager | length > 0
+        - not (wazuh_skip | bool)
+      # Vendor ARM builds only exist from 4.14.10-1 up; x86_64 stays on the
+      # manager-matched 4.14.7-1 pin. wazuh_deb_url is now per-host derived.
+
     - name: Wazuh — fetch pinned agent deb (sha256-enforced download)
       ansible.builtin.get_url:
         url: "{{ wazuh_deb_url }}"
         dest: /tmp/wazuh-agent-pinned.deb
-        checksum: "sha256:{{ wazuh_deb_sha256 }}"
+        checksum: "sha256:{{ wazuh_deb_sha256[ansible_facts['machine']] }}"
         mode: "0644"
       when:
         - wazuh_manager | length > 0
@@ -143,7 +160,9 @@
       when:
         - wazuh_manager | length > 0
         - not (wazuh_skip | bool)
-      failed_when: wazuh_expected_version not in wazuh_info.stdout
+      failed_when: >
+        (wazuh_amd64_version if ansible_facts['machine'] == 'x86_64' else wazuh_arm_version)
+        not in wazuh_info.stdout
 
     - name: Wazuh — service is active
       ansible.builtin.systemd:
