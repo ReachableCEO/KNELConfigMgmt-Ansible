@@ -1,0 +1,75 @@
+---
+# Wazuh agent deploy for hosts whose Python predates Ansible core support
+# (pfv-jetson-nano-1: python3.5 -> every fact/module bootstrap dies with
+# "future feature annotations is not defined", job 1880 evidence).
+# ansible.builtin.raw is the only Python-free transport, and AWX ad-hoc
+# refuses raw/script -> dedicated playbook + job template.
+# CR 413 followup / RD#1402. Companion to patchmon_wazuh_agent_deploy.yml.
+- name: Wazuh agent — legacy-Python hosts (raw-transport leg)
+  hosts: all
+  gather_facts: false          # fact gathering needs Python — skip entirely
+  vars:
+    wazuh_manager: "tsys-siem.knel.net"
+    wazuh_deb_url: "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_arm64.deb"
+    wazuh_deb_sha256: "641e5f30cfa8714e387cf6efcce00d91c0f152dcabc34e868a813b55f6a6aedf"
+    wazuh_expected_version: "4.14.10"
+  tasks:
+    - name: Version probe (Python-free leg)
+      ansible.builtin.raw: "python3 --version"
+      register: pyprobe
+      changed_when: false
+      failed_when: false
+
+    - name: Refuse modern-Python hosts (they belong in the main playbook)
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} reports '{{ pyprobe.stdout | default("") | trim }}'
+          — modern Python present; use patchmon_wazuh_agent_deploy instead.
+      when: pyprobe.stdout | default("") is search('Python 3\.(7|8|9|1[0-9])')
+
+    - name: Seed manager address via debconf (read by postinst)
+      ansible.builtin.raw: >-
+        echo "wazuh-agent wazuh-agent/manager string {{ wazuh_manager }}"
+        | debconf-set-selections
+      changed_when: false
+
+    - name: Fetch pinned deb (curl)
+      ansible.builtin.raw: >-
+        curl -fsSL --retry 3 -m 300
+        -o /tmp/wazuh-agent-legacy.deb {{ wazuh_deb_url }}
+
+    - name: Verify pinned checksum (sha256sum -c, fails loud)
+      ansible.builtin.raw: >-
+        echo '{{ wazuh_deb_sha256 }}  /tmp/wazuh-agent-legacy.deb'
+        | sha256sum -c -
+      changed_when: false
+
+    - name: Install (dpkg non-interactive, conffile-safe)
+      ansible.builtin.raw: >-
+        DEBIAN_FRONTEND=noninteractive
+        dpkg -i --force-confdef --force-confold --force-confmiss
+        /tmp/wazuh-agent-legacy.deb
+
+    - name: Repair placeholder manager address if present (idempotent)
+      ansible.builtin.raw: >-
+        grep -q '<address>{{ wazuh_manager }}</address>' /var/ossec/etc/ossec.conf
+        || (sed -i 's|<address>[^<]*</address>|<address>{{ wazuh_manager }}</address>|'
+        /var/ossec/etc/ossec.conf && echo REPAIRED)
+      register: confrepair
+      changed_when: "'REPAIRED' in (confrepair.stdout | default(''))"
+
+    - name: Enable + start service (systemd or sysv fallback)
+      ansible.builtin.raw: >-
+        systemctl unmask wazuh-agent >/dev/null 2>&1;
+        systemctl enable wazuh-agent >/dev/null 2>&1;
+        systemctl restart wazuh-agent >/dev/null 2>&1
+        && systemctl is-active wazuh-agent
+      register: svc
+      changed_when: svc.rc == 0
+      failed_when: svc.rc != 0
+
+    - name: Assert agent version matches pin
+      ansible.builtin.raw: "/var/ossec/bin/wazuh-control info"
+      register: verinfo
+      changed_when: false
+      failed_when: wazuh_expected_version not in (verinfo.stdout | default(""))
