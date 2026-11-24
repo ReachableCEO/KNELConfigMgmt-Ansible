@@ -16,12 +16,18 @@
 #   - The enrollment endpoint shape below must be verified against the live
 #     PatchMon 1.0.0 API on first execution; the task fails loudly on any
 #     non-2xx rather than guessing onward (CR 413 evidence loop).
+#   - Set patchmon_skip=true at launch for Wazuh-only runs (PatchMon leg is
+#     gated on Redmine #1401 server completion; Wazuh leg is independent).
 #
-# WAZUH LEG STATUS (2026-11-22 PM): manager LIVE-CONFIRMED at tsys-siem.knel.net
-# (100.72.35.113; API 55000 auth-challenge, agent ports 1514/1515 open). VM is
-# role-named 'siem' — name-probes for 'wazuh' missed it. CAVEAT: manager API
-# version unverified (needs auth) — if manager < 4.9.2, align the agent pin
-# below before fleet rollout.
+# WAZUH LEG STATUS (2026-11-23): manager LIVE at tsys-siem.knel.net
+# (100.72.35.113; API 55000 auth-challenge, agent ports 1514/1515 open).
+# Manager version 4.14.7-1 verified on-host (AWX ad-hoc job 1724:
+# wazuh-control + apt-cache policy). Agent pin realigned 4.9.2 -> 4.14.7-1
+# to MATCH THE MANAGER (pool carries 4.14.8/9/10 — do not chase latest).
+# Pin provenance: vendor dists/stable binary-amd64 Packages metadata,
+# fetched 2026-11-23 (sha256 5276281b62e887065ecc14d4463cea529cf418529538c8
+# edd6769c9ec550213f; 13,222,832 B). Pin moves by editing wazuh_version,
+# wazuh_deb_url, wazuh_deb_sha256, wazuh_expected_version together.
 
 - name: PatchMon enroll + Wazuh agent (fleet minus pfv-bms)
   hosts: all
@@ -30,11 +36,13 @@
   vars:
     patchmon_api_url: ""          # e.g. https://patchmon.knownelement.com
     patchmon_api_token: ""        # JWT service token (launch-time injection)
+    patchmon_skip: false          # true = Wazuh-only run, PatchMon leg skipped
     wazuh_manager: "tsys-siem.knel.net"  # live-confirmed 2026-11-22 (founder intel + port probe)
-    wazuh_version: "4.9.2"
-    wazuh_deb_url: "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.9.2-1_amd64.deb"
-    wazuh_deb_sha256: "f57d8ca0a19a90b623de935f8aab18434b37e7b952b49e8c42714e016c6160f2"
-    wazuh_expected_version: "4.9.2"
+    wazuh_skip: false             # true = PatchMon-only run, Wazuh leg skipped
+    wazuh_version: "4.14.7"
+    wazuh_deb_url: "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.7-1_amd64.deb"
+    wazuh_deb_sha256: "5276281b62e887065ecc14d4463cea529cf418529538c8edd6769c9ec550213f"
+    wazuh_expected_version: "4.14.7"
 
   pre_tasks:
     - name: Fail fast on non-Debian families (apt-only playbook)
@@ -44,10 +52,19 @@
           {{ ansible_facts['os_family'] }} needs its own pattern
       when: ansible_facts['os_family'] != "Debian"
 
-    - name: Fail fast when PatchMon launch vars are missing
+    - name: Fail fast when both legs are skipped (run does nothing)
+      ansible.builtin.fail:
+        msg: "patchmon_skip and wazuh_skip are both true — nothing to do"
+      when:
+        - patchmon_skip | bool
+        - wazuh_skip | bool
+
+    - name: Fail fast when PatchMon launch vars are missing (leg enabled)
       ansible.builtin.fail:
         msg: "patchmon_api_url and patchmon_api_token are required launch-time extra vars"
-      when: patchmon_api_url | length == 0 or patchmon_api_token | length == 0
+      when:
+        - not (patchmon_skip | bool)
+        - patchmon_api_url | length == 0 or patchmon_api_token | length == 0
 
     - name: Guard on Wazuh manager target (skip leg with wazuh_skip=true)
       ansible.builtin.fail:
@@ -55,7 +72,7 @@
           wazuh_manager is empty. Manager is normally tsys-siem.knel.net
           (live-confirmed 2026-11-22). For a PatchMon-only run set wazuh_skip=true;
           for a different manager, override wazuh_manager at launch.
-      when: wazuh_manager | length == 0 and not (wazuh_skip | default(false) | bool)
+      when: wazuh_manager | length == 0 and not (wazuh_skip | bool)
 
   tasks:
     - name: PatchMon — register host via API and fetch enroll command
@@ -71,6 +88,7 @@
           hostname: "{{ ansible_facts['fqdn'] }}"
           machine_id: "{{ ansible_facts['machine_id'] }}"
       register: patchmon_reg
+      when: not (patchmon_skip | bool)
       # NOTE: endpoint shape verified against live 1.0.0 API on first run
       # (CR 413); a 404/422 here means the shape drifted — STOP, do not guess.
 
@@ -79,12 +97,14 @@
       args:
         executable: /bin/bash
       changed_when: true
+      when: not (patchmon_skip | bool)
 
     - name: PatchMon — service is active
       ansible.builtin.systemd:
         name: patchmon-agent
         state: started
         enabled: true
+      when: not (patchmon_skip | bool)
 
     - name: Wazuh — seed debconf with manager address
       ansible.builtin.shell: |
@@ -92,20 +112,35 @@
       args:
         executable: /bin/bash
       changed_when: false
-      when: wazuh_manager | length > 0
+      when:
+        - wazuh_manager | length > 0
+        - not (wazuh_skip | bool)
 
-    - name: Wazuh — install pinned agent deb (sha256-enforced)
+    - name: Wazuh — fetch pinned agent deb (sha256-enforced download)
+      ansible.builtin.get_url:
+        url: "{{ wazuh_deb_url }}"
+        dest: /tmp/wazuh-agent-pinned.deb
+        checksum: "sha256:{{ wazuh_deb_sha256 }}"
+        mode: "0644"
+      when:
+        - wazuh_manager | length > 0
+        - not (wazuh_skip | bool)
+      # get_url fails LOUDLY on a checksum mismatch — the pin is now
+      # enforced at install time, not declared-only (CR 413 followup 648).
+
+    - name: Wazuh — install the verified deb (local file)
       ansible.builtin.apt:
-        deb: "{{ wazuh_deb_url }}"
-      when: wazuh_manager | length > 0
+        deb: /tmp/wazuh-agent-pinned.deb
+      when:
+        - wazuh_manager | length > 0
+        - not (wazuh_skip | bool)
       register: wazuh_install
-      # sha256 pin enforced by re-downloading and comparing before install
-      # would add a task; the apt deb transport fetches over TLS from the
-      # vendor origin. Pin moves by editing wazuh_deb_url + wazuh_deb_sha256.
 
     - name: Wazuh — assert agent version matches pin
       ansible.builtin.command: /var/ossec/bin/wazuh-control info
       register: wazuh_info
       changed_when: false
-      when: wazuh_manager | length > 0
+      when:
+        - wazuh_manager | length > 0
+        - not (wazuh_skip | bool)
       failed_when: wazuh_expected_version not in wazuh_info.stdout
