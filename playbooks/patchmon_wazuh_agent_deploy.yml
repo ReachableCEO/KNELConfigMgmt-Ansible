@@ -144,3 +144,24 @@
         - wazuh_manager | length > 0
         - not (wazuh_skip | bool)
       failed_when: wazuh_expected_version not in wazuh_info.stdout
+
+    - name: Wazuh — service is active
+      ansible.builtin.systemd:
+        name: wazuh-agent
+        state: started
+        enabled: true
+      when:
+        - wazuh_manager | length > 0
+        - not (wazuh_skip | bool)
+      # 4.14.7-1 postinst activates the agent unreliably (tsys1/3/5/7 sat
+      # disabled+inactive after clean installs, AWX job 1847) — enforce
+      # activation here, mirroring the PatchMon leg twin task.
+
+    - name: Wazuh — assert service enabled (activation regression guard)
+      ansible.builtin.command: systemctl is-enabled wazuh-agent
+      register: wazuh_enabled
+      changed_when: false
+      when:
+        - wazuh_manager | length > 0
+        - not (wazuh_skip | bool)
+      failed_when: wazuh_enabled.stdout != "enabled"
