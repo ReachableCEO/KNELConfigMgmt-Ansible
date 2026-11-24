@@ -45,6 +45,7 @@
     patchmon_skip: false          # true = Wazuh-only run, PatchMon leg skipped
     wazuh_manager: "tsys-siem.knel.net"  # live-confirmed 2026-11-22 (founder intel + port probe)
     wazuh_skip: false             # true = PatchMon-only run, Wazuh leg skipped
+    wazuh_manager_hosts: ["tsys-siem"]  # agent install refuses these (deb conflicts with wazuh-manager)
     wazuh_amd64_version: "4.14.7"      # matches manager build (4.14.7-1)
     wazuh_arm_version: "4.14.10"       # vendor floor for ARM (no 4.14.7 exists)
     wazuh_deb_sha256:
@@ -145,13 +146,32 @@
       # get_url fails LOUDLY on a checksum mismatch — the pin is now
       # enforced at install time, not declared-only (CR 413 followup 648).
 
-    - name: Wazuh — install the verified deb (local file)
-      ansible.builtin.apt:
-        deb: /tmp/wazuh-agent-pinned.deb
+    - name: Wazuh — install the verified deb (dpkg non-interactive, conffile-safe)
+      ansible.builtin.shell: |
+        export DEBIAN_FRONTEND=noninteractive
+        dpkg -i --force-confdef --force-confold --force-confmiss /tmp/wazuh-agent-pinned.deb
+      args:
+        executable: /bin/bash
       when:
         - wazuh_manager | length > 0
         - not (wazuh_skip | bool)
       register: wazuh_install
+      changed_when: wazuh_install.stdout is search("Unpacking wazuh-agent")
+      # --force-confmiss restores packager conffiles a host deleted
+      # (subopi6 had a hand-deleted wazuh-agent.service: plain apt/dpkg
+      # prompts forever under non-interactive CI). --force-confold keeps
+      # any hand-tuned live config across upgrades.
+
+    - name: Wazuh — refuse agent install on the manager host (inventory-guarded)
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} is in wazuh_manager_hosts — the manager
+          runs here and wazuh-agent deb install conflicts (1879 tsys-siem).
+          Remove it from that group or exclude it at launch.
+      when:
+        - inventory_hostname in (wazuh_manager_hosts | list)
+        - wazuh_manager | length > 0
+        - not (wazuh_skip | bool)
 
     - name: Wazuh — assert agent version matches pin
       ansible.builtin.command: /var/ossec/bin/wazuh-control info
