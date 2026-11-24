@@ -96,6 +96,7 @@
       {{
         packages_install
         | difference(packages_proxmox_skip)
+        | difference(packages_extra_skip | default([]))
       }}
   when: is_proxmox_host | bool
 
@@ -105,12 +106,13 @@
       {{
         packages_install
         | difference(packages_kali_skip)
+        | difference(packages_extra_skip | default([]))
       }}
   when: is_kali | bool
 
 - name: Compute effective package list (standard Debian/Ubuntu host)  # noqa var-naming[no-role-prefix]
   ansible.builtin.set_fact:
-    _effective_packages: "{{ packages_install }}"
+    _effective_packages: "{{ packages_install | difference(packages_extra_skip | default([])) }}"
   when:
     - not (is_proxmox_host | bool)
     - not (is_kali | bool)
