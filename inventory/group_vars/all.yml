@@ -209,3 +209,5 @@ run_security_audit: false   # was commented out in the legacy runner
 # (validation-sectestbed first) AFTER the sectestbed soak — see README.
 run_os_hardening_common: false
 run_os_hardening_ssh: false
+# Fleet SSH certificate CA trust onboarding (legacy + OpenBao, TrustedUserCAKeys) [#385]
+run_ssh_ca: true
