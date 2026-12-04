@@ -1,6 +1,12 @@
 ---
-# ssh_ca role defaults [#385]
-ssh_ca_key_src: fleet_user_ca.pub          # role file (public key only)
-ssh_ca_key_dest: /etc/ssh/fleet_user_ca.pub
-ssh_ca_dropin: /etc/ssh/sshd_config.d/99-fleet-ca.conf
-ssh_ca_trusted_line: "TrustedUserCAKeys /etc/ssh/fleet_user_ca.pub"
+# ssh_ca role defaults [#385 -> OpenBao era]
+# Canonical trust anchor: /etc/ssh/vault_ssh_ca.pub contains BOTH the legacy
+# KNEL ED25519 User CA and the OpenBao SSH CA (public material only).
+# One TrustedUserCAKeys line points at that file; dual trust via file content.
+ssh_ca_trusted_file: /etc/ssh/vault_ssh_ca.pub
+ssh_ca_legacy_key_src: fleet_user_ca.pub       # role file (public key only, legacy ED25519 CA)
+ssh_ca_openbao_key_src: vault_ca.pub           # role file (public key only, OpenBao SSH CA)
+ssh_ca_dropin: /etc/ssh/sshd_config.d/00-vault-ca.conf
+ssh_ca_trusted_line: "TrustedUserCAKeys /etc/ssh/vault_ssh_ca.pub"
+ssh_ca_main_config: /etc/ssh/sshd_config
+ssh_ca_include_line: "Include /etc/ssh/sshd_config.d/*.conf"

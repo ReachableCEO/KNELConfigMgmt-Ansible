@@ -34,3 +34,13 @@
     - role: os_hardening_ssh
       tags: [os_hardening, ssh]
       when: run_os_hardening_ssh | bool
+
+- name: OS hardening — onboard fleet SSH certificate CA trust (legacy + OpenBao)
+  hosts: all
+  gather_facts: true
+  become: true
+  serial: "{{ os_hardening_serial | default(1) }}"
+  roles:
+    - role: ssh_ca
+      tags: [os_hardening, ssh, ssh_ca]
+      when: run_ssh_ca | default(true) | bool

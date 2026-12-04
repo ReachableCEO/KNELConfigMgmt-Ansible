@@ -1,13 +1,15 @@
 ---
-# ssh_ca — onboard a host to the fleet SSH certificate CA [#385]
-# Idempotent: installs the public User CA + TrustedUserCAKeys drop-in.
-# Private CA keys NEVER come from the control node.
-# Service name varies by distro (sshd on Debian, ssh on Ubuntu-derived):
-# both reload paths run; exactly one will exist per host.
-- name: install fleet user CA public key
+# ssh_ca — onboard a host to the fleet SSH certificate CA trust [#385]
+# Canonical: /etc/ssh/vault_ssh_ca.pub holds BOTH the legacy KNEL ED25519 User CA
+# and the OpenBao SSH CA (public material only). Dual trust via file content.
+# Private CA keys NEVER come from the control node (public key material only).
+# Idempotent; validated with sshd -t before reload; reload only (never restart).
+- name: install combined CA trust file (legacy + OpenBao, public material only)
   ansible.builtin.copy:
-    src: "{{ ssh_ca_key_src }}"
-    dest: "{{ ssh_ca_key_dest }}"
+    content: |
+      {{ lookup('file', role_path + '/files/' + ssh_ca_legacy_key_src) }}
+      {{ lookup('file', role_path + '/files/' + ssh_ca_openbao_key_src) }}
+    dest: "{{ ssh_ca_trusted_file }}"
     owner: root
     group: root
     mode: "0644"
@@ -22,7 +24,20 @@
     mode: "0644"
   notify: "reload ssh ca"
 
-- name: validate sshd config (Debian name)
+- name: guarantee Include of sshd_config.d in main config
+  ansible.builtin.lineinfile:
+    path: "{{ ssh_ca_main_config }}"
+    line: "{{ ssh_ca_include_line }}"
+    insertbefore: BOF
+    firstmatch: yes
+  notify: "reload ssh ca"
+
+- name: validate sshd config (sshd -t gate)
   ansible.builtin.command: sshd -t
   changed_when: false
-  failed_when: false
+
+- name: assert OpenBao CA trust is effective
+  ansible.builtin.command: sshd -T
+  register: ssh_ca_effective
+  changed_when: false
+  failed_when: ssh_ca_effective.stdout is not search('(?i)trustedusercakeys.*' + ssh_ca_trusted_file)
