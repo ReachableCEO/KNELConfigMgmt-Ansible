@@ -14,22 +14,38 @@
 # SKIP-VAR DOCTRINE (CR 561): every leg has a per-agent skip var. A leg whose
 # server tier is not yet live ships with skip=true BY DEFAULT; enabling it
 # later is a LAUNCH-TIME extra_var override and a re-launch — NOT a new change.
-# Default dispositions (researched 2026-12-03, see HUD blockers section):
+# Default dispositions (updated 2026-12-08, live-legs wave):
 #   glpi     skip=false — server https://cmdb.knownelement.com is LIVE
 #   wazuh    skip=false — manager 192.168.1.223 agent ports verified CLOSED
 #            2026-12-03 (regression); agents install + sit pending registration
 #            until the manager lane reopens 1514/1515/55000. Flip wazuh_skip=true
 #            at launch if a fully-dark agent is unacceptable.
-#   patchmon skip=true  — server install gated on RD#1401 (status New, due 12-05)
-#   beszel   skip=true  — hub NOT deployed (beszel.knel.net = DNS placeholder
-#            on pfv-k8s-wnode-tsys3, default-backend 404; AWX job 3075)
-#   bor      skip=true  — server mid-deployment in parallel lane; enrollment
-#            endpoint not final; leg is a loud guard until mechanics exist
-#   openvas  skip=true  — server mid-deployment in parallel lane; enrollment
-#            endpoint not final; leg is a loud guard until mechanics exist
+#   patchmon skip=true  — server LIVE (patchmon.knownelement.com, 2026-12-04);
+#            leg recoded to the verified auto-enrollment API shape, but the
+#            auto-enrollment key/secret pair must be minted in the PatchMon UI
+#            and vaulted by the founder first (vault item knel/creds/patchmon-api
+#            currently holds only a dead JWT).
+#   beszel   skip=false — hub LIVE at https://monitoring.knownelement.com
+#            (v0.21.2, 65+ systems; end-to-end enrollment PROVEN 2026-12-08
+#            live test 3). Universal token is a launch-time extra var until
+#            the founder vaults it (no KV write from the COO seat).
+#   bor      skip=false mechanics LANDED — server LIVE at bor.knel.net
+#            (enrollment port 8443 TLS-verified against the KNEL Vault Fleet
+#            CA chain; deb mirror 192.168.3.252:8080 sha256-verified). BUT
+#            skip=true stays until the founder mints an enrollment token
+#            (single-use, 5-min expiry, node-group-scoped) and an API account,
+#            and vaults them. Tokens are minted per batch at launch.
+#   openvas  skip=false — agentless: wires a dedicated openvas-scan user with
+#            a restricted authorized_key pinned in this playbook (public
+#            material). No server dependency; scanner = kali-tsys
+#            (kali-tsys.knel.net, 100.82.30.115). Key generated on the scanner
+#            (AWX ad-hoc job 3885); private key never leaves the scanner.
 #
-# SECRETS: patchmon_api_token and beszel_key are launch-time extra vars,
-# fetched from the vault by the operator — never argv, never git.
+# SECRETS (launch-time extra vars, fetched from the vault by the operator —
+# never argv, never git; tasks carrying them are no_log):
+#   beszel_token        — hub universal token (until vaulted)
+#   patchmon_enroll_key / patchmon_enroll_secret — auto-enrollment pair
+#   bor_enroll_token    — one-time node-group enrollment token (per batch)
 #
 # PIN PROVENANCE (do not chase latest; move pins by editing vars together):
 #   wazuh amd64 4.14.7-1  sha256 5276281b62e887065ecc14d4463cea529cf418529538c8edd6769c9ec550213f
@@ -37,6 +53,11 @@
 #   wazuh arm64 4.14.10-1 sha256 641e5f30cfa8714e387cf6efcce00d91c0f152dcabc34e868a813b55f6a6aedf
 #   wazuh armhf 4.14.10-1 sha256 6a8e34d05683a10cc164c9621379de75a9126efd3297541ba38ea3f00b4a572c
 #   glpi-agent 1.19-1 (all-arch) sha256 86e3ff59d27af43849601e8eba86d79324e452d011a5d25954eca322b5e73d36
+#   beszel-agent 0.21.2 debs — GitHub release v0.21.2 asset digests, verified
+#     against live downloads 2026-12-08 (amd64/arm64/armv6/armv7/ppc64le).
+#   bor-agent 0.10.1 debs — mirror SHA256SUMS at
+#     http://192.168.3.252:8080/ca/dist/bor/0.10.1/ (amd64/arm64/ppc64el only —
+#     NO armv7/armhf Bor builds exist; unsupported arches fail loudly per host).
 
 - name: Fleet agents — combined deployment (GLPI, Wazuh, PatchMon, Beszel, Bor, OpenVAS)
   hosts: all
@@ -47,9 +68,9 @@
     glpi_skip: false
     wazuh_skip: false
     patchmon_skip: true
-    beszel_skip: true
+    beszel_skip: false
     bor_skip: true
-    openvas_skip: true
+    openvas_skip: false
     # --- GLPI leg (from glpi_agent_deploy.yml, JT 28, CR 351) ---
     glpi_agent_server: "https://cmdb.knownelement.com"
     glpi_agent_deb_url: "https://github.com/glpi-project/glpi-agent/releases/download/1.19/glpi-agent_1.19-1_all.deb"
@@ -64,12 +85,46 @@
       x86_64: "5276281b62e887065ecc14d4463cea529cf418529538c8edd6769c9ec550213f"
       aarch64: "641e5f30cfa8714e387cf6efcce00d91c0f152dcabc34e868a813b55f6a6aedf"
       armv7l: "6a8e34d05683a10cc164c9621379de75a9126efd3297541ba38ea3f00b4a572c"
-    # --- PatchMon leg (from JT 34; server RD#1401) ---
-    patchmon_api_url: ""          # e.g. https://patchmon.knownelement.com
-    patchmon_api_token: ""        # JWT service token (launch-time injection)
-    # --- Beszel leg (hub absent as of 2026-12-03) ---
-    beszel_hub_url: "https://beszel.knel.net"
-    beszel_key: ""                # hub-generated agent key (launch-time injection)
+    # --- PatchMon leg (auto-enrollment API, verified vs openapi.json 2026-12-08) ---
+    patchmon_api_url: "https://patchmon.knownelement.com"
+    patchmon_enroll_key: ""       # X-Auto-Enrollment-Key (launch-time injection)
+    patchmon_enroll_secret: ""    # X-Auto-Enrollment-Secret (launch-time injection)
+    # --- Beszel leg (hub LIVE: monitoring.knownelement.com v0.21.2) ---
+    beszel_hub_url: "https://monitoring.knownelement.com"
+    beszel_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMpsJMx6pz05YqCQ51mEHl4XlsNkKnz6AnOYZU57b3b4"  # hub public key — PUBLIC material
+    beszel_token: ""              # hub universal token (launch-time injection)
+    beszel_version: "0.21.2"
+    beszel_deb_base: "https://github.com/henrygd/beszel/releases/download/v{{ beszel_version }}/beszel-agent_{{ beszel_version }}_linux"
+    # arch (ansible machine) -> deb suffix + sha256 (GitHub asset digests, verified 2026-12-08)
+    beszel_debs:
+      x86_64:  { suffix: "amd64",   sha256: "be401c0258cdae62f59fd46450afa4b961d66271ad057b97beba19496039e193" }
+      aarch64: { suffix: "arm64",   sha256: "3ef9b51038008c78998c89e99f3d044f26b13f26b8b3c72cdc9bb3c6236b160d" }
+      armv5tel: { suffix: "armv5",   sha256: "7bd6775731a6de38684ede51f69acff385c4b2a0f0de56b7502d677468f38d47" }
+      armv6l:  { suffix: "armv6",   sha256: "a7ffa8f3b5d78909a3269a1befac7ecd97c47fc40ac53a3afc84ca8f325454f2" }
+      armv7l:  { suffix: "armv7",   sha256: "f3fc7165949e7d469d26953fc64e5658d661be91e0b0f2ec6ae9dc13639acd80" }
+      ppc64le: { suffix: "ppc64le", sha256: "3aa71992b9627acbacfef35f9154c5682e6ed95cac88686da22bf0d6f49e032d" }
+    # --- Bor leg (server LIVE: bor.knel.net; mechanics verified 2026-12-08) ---
+    bor_server_address: "bor.knel.net"    # no port in config; ports below
+    bor_enrollment_port: "8443"
+    bor_policy_port: "8444"
+    bor_agent_version: "0.10.1"
+    bor_mirror: "http://192.168.3.252:8080/ca/dist/bor/{{ bor_agent_version }}"
+    bor_deb_sha256:
+      x86_64:  "3a059c5ccd41a73295e7f964000ac2a3a94b86eb47a0a2868ff9a013312cbbee"  # bor-agent_0.10.1_amd64.deb
+      aarch64: "f770d247a46c2986aba1e885e22da25692fa95a518dc5b797d4392e22e4e9899"  # bor-agent_0.10.1_arm64.deb
+      ppc64le: "e33aedf082c222d92e6a95d35964f35901fbfe3ba65c248ca3acebe0064605d4"  # bor-agent_0.10.1_ppc64el.deb
+    bor_enroll_token: ""          # one-time token (launch-time injection, per batch)
+    bor_ca_anchor_src: "bor-knel-vault-fleet-chain.crt"  # playbooks/files/ (root CA, public)
+    bor_ca_anchor_dest: "/usr/local/share/ca-certificates/knel-vault-fleet-root.crt"
+    # --- OpenVAS leg (agentless scan-user wiring; scanner = kali-tsys) ---
+    openvas_scan_user: "openvas-scan"
+    openvas_scan_user_home: "/var/lib/openvas-scan"
+    # Public key generated ON the scanner (AWX ad-hoc job 3885); private key
+    # stays on kali-tsys. PUBLIC material — pinned deliberately.
+    openvas_scan_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIICzuH1VYUtDJi1qNUJQ0nwWWPW5lMxS5ih2nda+47LV openvas-scan@kali-tsys (fleet credential)"
+    # Restrict to the scanner's Tailscale address. If the scanner's address
+    # changes, edit this var and re-run — do not remove the restriction.
+    openvas_scanner_source: "100.82.30.115"
 
   pre_tasks:
     - name: Fail fast on non-Debian families (apt-only playbook)
@@ -102,30 +157,32 @@
 
     - name: Fail fast when PatchMon launch vars are missing (leg enabled)
       ansible.builtin.fail:
-        msg: "patchmon_api_url and patchmon_api_token are required launch-time extra vars"
+        msg: "patchmon_enroll_key and patchmon_enroll_secret are required launch-time extra vars"
       when:
         - not (patchmon_skip | bool)
-        - patchmon_api_url | length == 0 or patchmon_api_token | length == 0
+        - patchmon_enroll_key | length == 0 or patchmon_enroll_secret | length == 0
 
     - name: Fail fast when Beszel launch vars are missing (leg enabled)
       ansible.builtin.fail:
         msg: >-
-          beszel_key is a required launch-time extra var (hub-generated agent
-          key). The hub itself must be live first — beszel.knel.net was a DNS
-          placeholder as of 2026-12-03 (see CR 561).
+          beszel_token is a required launch-time extra var (hub universal
+          token; KEY and HUB_URL are pinned in this playbook — the token is
+          the only secret in the Beszel leg).
       when:
         - not (beszel_skip | bool)
-        - beszel_key | length == 0
+        - beszel_token | length == 0
 
-    - name: Bor/OpenVAS — refuse until server mechanics exist (parallel lanes)
+    - name: Fail fast when Bor launch vars are missing (leg enabled)
       ansible.builtin.fail:
         msg: >-
-          bor_skip/openvas_skip flipped to false but no enrollment mechanics
-          exist in this playbook yet — the Bor and OpenVAS servers are
-          mid-deployment in parallel lanes and their endpoints are not final.
-          Land the leg mechanics on the CR 561 branch first.
+          bor_enroll_token is a required launch-time extra var. Tokens are
+          single-use, expire in 5 minutes, and are scoped to a node group —
+          mint one per batch from the Bor UI (Node Groups page) or the REST
+          API and pass it at launch. CAUTION: server enrollment rate limit
+          is 60/min by default; batch sizes above that need the limit raised.
       when:
-        - (bor_skip | bool) == false or (openvas_skip | bool) == false
+        - not (bor_skip | bool)
+        - bor_enroll_token | length == 0
 
   tasks:
     # ==================== GLPI leg (proven: JT 28, CR 351) ====================
@@ -263,29 +320,67 @@
       when: not (wazuh_skip | bool)
       failed_when: wazuh_enabled.stdout != "enabled"
 
-    # ============ PatchMon leg (proven mechanics: JT 34; server RD#1401) ============
-    - name: PatchMon — register host via API and fetch enroll command
+    # ============ PatchMon leg (auto-enrollment API; verified openapi.json 2026-12-08) ============
+    # API truth (live server spec, NOT the old Bearer/JWT shape):
+    #   POST /api/v1/auto-enrollment/enroll
+    #     headers: X-Auto-Enrollment-Key + X-Auto-Enrollment-Secret
+    #     body: {friendly_name (required), machine_id (optional, [a-z0-9-]{1,64})}
+    #     201 = created  -> {host: {id, api_id, api_key, ...}}
+    #     200 = re-issued -> same shape, reenrolled: true (idempotent re-runs)
+    #   GET /api/v1/hosts/install  (X-API-ID + X-API-KEY headers)
+    #     -> 200 text/plain shell script with embedded env + bootstrap token
+    # The vault item knel/creds/patchmon-api holds only a dead JWT — the
+    # founder must mint the auto-enrollment pair in the PatchMon UI and vault
+    # it before flipping patchmon_skip=false (guard above enforces the vars).
+    - name: PatchMon — resolve machine id (sanitized; empty when absent)
+      ansible.builtin.set_fact:
+        patchmon_machine_id: "{{ (ansible_facts['machine_id'] | default('')) | regex_replace('[^a-z0-9-]', '') | truncate(64, true, '') }}"
+      when: not (patchmon_skip | bool)
+      # API charset contract: [a-z0-9-]{1,64}. Debian /etc/machine-id is 32
+      # lowercase hex — fits. Dropped from the body entirely when empty.
+
+    - name: PatchMon — enroll this host via auto-enrollment API
       ansible.builtin.uri:
-        url: "{{ patchmon_api_url }}/api/v1/hosts"
+        url: "{{ patchmon_api_url }}/api/v1/auto-enrollment/enroll"
         method: POST
         headers:
-          Authorization: "Bearer {{ patchmon_api_token }}"
+          X-Auto-Enrollment-Key: "{{ patchmon_enroll_key }}"
+          X-Auto-Enrollment-Secret: "{{ patchmon_enroll_secret }}"
           Content-Type: "application/json"
         body_format: json
         status_code: [200, 201]
-        body:
-          hostname: "{{ ansible_facts['fqdn'] }}"
-          machine_id: "{{ ansible_facts['machine_id'] }}"
-      register: patchmon_reg
+        body: "{{ {'friendly_name': ansible_facts['fqdn']} | combine({'machine_id': patchmon_machine_id} if (patchmon_machine_id | default('') | length > 0) else {}) }}"
+      register: patchmon_enroll
+      no_log: true
       when: not (patchmon_skip | bool)
-      # NOTE: endpoint shape verified against live 1.0.0 API on first run
-      # (CR 413); a 404/422 here means the shape drifted — STOP, do not guess.
+      # 200 (re-issued) vs 201 (created) both valid — re-runs are idempotent
+      # at the API level: the host keeps its id and API ID, gets a fresh key.
 
-    - name: PatchMon — run the server-issued enroll command (per-host key)
-      ansible.builtin.shell: "{{ patchmon_reg.json.install_command }}"
-      args:
-        executable: /bin/bash
-      changed_when: true
+    - name: PatchMon — extract per-host API credentials from enrollment
+      ansible.builtin.set_fact:
+        patchmon_api_id: "{{ patchmon_enroll.json.host.api_id }}"
+        patchmon_api_key: "{{ patchmon_enroll.json.host.api_key }}"
+      no_log: true
+      when: not (patchmon_skip | bool)
+
+    - name: PatchMon — fetch the server-issued install script (arch-mapped)
+      ansible.builtin.get_url:
+        url: "{{ patchmon_api_url }}/api/v1/hosts/install?arch={{ {'x86_64': 'amd64', 'aarch64': 'arm64', 'armv7l': 'armhf'}[ansible_facts['machine']] }}"
+        dest: /tmp/patchmon-install.sh
+        mode: "0700"
+        headers:
+          X-API-ID: "{{ patchmon_api_id }}"
+          X-API-KEY: "{{ patchmon_api_key }}"
+      no_log: true
+      when: not (patchmon_skip | bool)
+      # The script embeds a bootstrap token — no_log, mode 0700, /tmp only.
+
+    - name: PatchMon — run the server-issued install script
+      ansible.builtin.command:
+        cmd: /bin/bash /tmp/patchmon-install.sh
+      register: patchmon_install
+      no_log: true
+      changed_when: "'Installed' in patchmon_install.stdout | default('')"
       when: not (patchmon_skip | bool)
 
     - name: PatchMon — service is active
@@ -295,34 +390,222 @@
         enabled: true
       when: not (patchmon_skip | bool)
 
-    # ============ Beszel leg (STUB: hub absent 2026-12-03) ============
-    - name: Beszel — enroll agent against the hub
-      ansible.builtin.debug:
+    # ============ Beszel leg (hub LIVE; mechanics proven live test 3, 2026-12-08) ============
+    # Flow: pre-seed /etc/beszel-agent.conf (the deb's postinst PRESERVES an
+    # existing KEY= line and only touches the file when absent — verified from
+    # the deb control scripts), then install the pinned deb (postinst creates
+    # the beszel system user, adds it to the docker group when present, starts
+    # the service via deb-systemd-invoke), then enforce service state.
+    # Idempotence vs legacy /opt layout (65 enrolled hosts): the hand-written
+    # /etc/systemd/system/beszel-agent.service on those hosts MASKS the
+    # vendor unit (systemd unit search order), so the deb install does not
+    # disturb the running agent there — the /opt binary keeps serving.
+    - name: Beszel — refuse unsupported architectures (no deb published)
+      ansible.builtin.fail:
         msg: >-
-          beszel_skip=false but the Beszel leg has no install mechanics in
-          this playbook yet — land them on the CR 561 branch after the hub
-          deploys (hub URL vars are already wired: beszel_hub_url + beszel_key).
+          beszel-agent has no deb for {{ ansible_facts['machine'] }}
+          ({{ beszel_debs[ansible_facts['machine']].suffix | default('none') }}).
+          Supported: x86_64, aarch64, armv6l, armv7l, armv5tel, ppc64le.
+      when:
+        - not (beszel_skip | bool)
+        - ansible_facts['machine'] not in beszel_debs
+      # Fails per-host, loudly; the rest of the fleet continues.
+
+    - name: Beszel — write agent environment file (KEY/TOKEN/HUB_URL)
+      ansible.builtin.copy:
+        dest: /etc/beszel-agent.conf
+        content: |
+          KEY={{ beszel_key }}
+          TOKEN={{ beszel_token }}
+          HUB_URL={{ beszel_hub_url }}
+        owner: root
+        group: root
+        mode: "0600"
+      notify: Restart beszel-agent
+      no_log: true
       when: not (beszel_skip | bool)
-      failed_when: true
+      # Consumed via EnvironmentFile= in the vendor unit (PORT=45876 is set
+      # in the unit itself). 0600 root:root — systemd reads it as root.
 
-    # ============ Bor leg (STUB: server mid-deploy, parallel lane) ============
-    - name: Bor — enroll agent (mechanics pending parallel-lane server)
-      ansible.builtin.debug:
-        msg: >-
-          bor_skip=false but no Bor enrollment mechanics exist yet.
-      when: false  # unreachable: the pre_task guard already refuses bor_skip=false
-      failed_when: true
+    - name: Beszel — fetch pinned agent deb (sha256-enforced download)
+      ansible.builtin.get_url:
+        url: "{{ beszel_deb_base }}_{{ beszel_debs[ansible_facts['machine']].suffix }}.deb"
+        dest: /tmp/beszel-agent_pinned.deb
+        mode: "0644"
+        checksum: "sha256:{{ beszel_debs[ansible_facts['machine']].sha256 }}"
+        timeout: 180
+      when: not (beszel_skip | bool)
 
-    # ============ OpenVAS leg (STUB: server mid-deploy, parallel lane) ============
-    - name: OpenVAS — enroll agent (mechanics pending parallel-lane server)
-      ansible.builtin.debug:
+    - name: Beszel — install pinned agent package
+      ansible.builtin.apt:
+        deb: /tmp/beszel-agent_pinned.deb
+        state: present
+      when: not (beszel_skip | bool)
+      # postinst: creates beszel user, docker-group add, starts service.
+      # KEY= is already in the conf file, so no debconf prompt path is hit.
+
+    - name: Beszel — enable and start agent service
+      ansible.builtin.systemd:
+        name: beszel-agent
+        enabled: true
+        state: started
+      when: not (beszel_skip | bool)
+
+    - name: Beszel — vendor binary presence check (mask legacy /opt hosts)
+      ansible.builtin.stat:
+        path: /usr/bin/beszel-agent
+      register: beszel_vendor_bin
+      when: not (beszel_skip | bool)
+      # Legacy /opt-layout hosts (65) run a hand-written /etc unit that masks
+      # the vendor unit; /usr/bin/beszel-agent is absent there — the deb
+      # install already happened or never will. Version assert only for
+      # hosts where the vendor binary exists.
+
+    - name: Beszel — assert installed version matches the pin (vendor binary)
+      ansible.builtin.command: /usr/bin/beszel-agent -v
+      register: beszel_version_out
+      changed_when: false
+      failed_when: beszel_version not in beszel_version_out.stdout | default('')
+      when:
+        - not (beszel_skip | bool)
+        - beszel_vendor_bin.stat is defined
+        - beszel_vendor_bin.stat.exists | default(false)
+
+    # ============ Bor leg (server LIVE: bor.knel.net; mechanics verified 2026-12-08) ============
+    # Flow: install root-CA anchor into the system trust store (the config
+    # sets insecure_skip_verify: false — TLS verified against the KNEL Vault
+    # Fleet chain), install the pinned deb from the internal mirror, write
+    # /etc/bor/config.yaml (dpkg conffile), enroll ONCE (guard: agent.crt),
+    # enable+start. Enrollment is idempotent-guarded; the token is one-time.
+    - name: Bor — refuse unsupported architectures (no armv7/armhf builds)
+      ansible.builtin.fail:
         msg: >-
-          openvas_skip=false but no OpenVAS enrollment mechanics exist yet.
-      when: false  # unreachable: the pre_task guard already refuses openvas_skip=false
-      failed_when: true
+          bor-agent 0.10.1 is published for amd64/arm64/ppc64el only — no
+          build exists for {{ ansible_facts['machine'] }}. Upstream issue;
+          track at github.com/VuteTech/bor. This host cannot run the Bor leg.
+      when:
+        - not (bor_skip | bool)
+        - ansible_facts['machine'] not in bor_deb_sha256
+      # Fails per-host, loudly; the rest of the fleet continues.
+
+    - name: Bor — install KNEL Vault Fleet root CA anchor (system trust store)
+      ansible.builtin.copy:
+        src: "{{ bor_ca_anchor_src }}"
+        dest: "{{ bor_ca_anchor_dest }}"
+        owner: root
+        group: root
+        mode: "0644"
+      when: not (bor_skip | bool)
+      # Root CA only (valid 2026-12-01..2036): leaf (1-year) and intermediate
+      # (2031) are served by the server and verified against this anchor.
+
+    - name: Bor — update CA certificates (activate the anchor)
+      ansible.builtin.command:
+        cmd: update-ca-certificates
+      register: bor_cacert_update
+      changed_when: "'1 added' in bor_cacert_update.stdout"
+      when: not (bor_skip | bool)
+
+    - name: Bor — fetch pinned agent deb from the internal mirror
+      ansible.builtin.get_url:
+        url: "{{ bor_mirror }}/bor-agent_{{ bor_agent_version }}_{{ {'x86_64': 'amd64', 'aarch64': 'arm64', 'ppc64le': 'ppc64el'}[ansible_facts['machine']] }}.deb"
+        dest: /tmp/bor-agent_pinned.deb
+        mode: "0644"
+        checksum: "sha256:{{ bor_deb_sha256[ansible_facts['machine']] }}"
+        timeout: 180
+      when: not (bor_skip | bool)
+
+    - name: Bor — install pinned agent package
+      ansible.builtin.apt:
+        deb: /tmp/bor-agent_pinned.deb
+        state: present
+      when: not (bor_skip | bool)
+      # postinst only restarts on UPGRADE when agent.crt exists (enrollment
+      # persisted across upgrades by design). Fresh installs: we start it.
+
+    - name: Bor — write agent configuration (conffile overwrite, fleet values)
+      ansible.builtin.copy:
+        dest: /etc/bor/config.yaml
+        content: |
+          # Managed by AWX template fleet-agents (KNELIAC repo) — do not edit.
+          # Fleet deltas vs the shipped example: real server, TLS verified
+          # (insecure_skip_verify false), defaults otherwise.
+          server:
+            address: "{{ bor_server_address }}"
+            enrollment_port: {{ bor_enrollment_port }}
+            policy_port: {{ bor_policy_port }}
+            insecure_skip_verify: false
+          agent:
+            client_id: ""
+          enrollment:
+            data_dir: "/var/lib/bor/agent"
+        owner: root
+        group: root
+        mode: "0600"
+      when: not (bor_skip | bool)
+
+    - name: Bor — check enrollment state (agent.crt presence)
+      ansible.builtin.stat:
+        path: /var/lib/bor/agent/agent.crt
+      register: bor_enrolled
+      when: not (bor_skip | bool)
+
+    - name: Bor — enroll with the one-time token (only when not enrolled)
+      ansible.builtin.command:
+        cmd: /usr/bin/bor-agent --token {{ bor_enroll_token }}
+      when:
+        - not (bor_skip | bool)
+        - not (bor_enrolled.stat.exists | default(false))
+      register: bor_enroll_run
+      changed_when: bor_enroll_run.rc == 0
+      no_log: true
+      # Token: single-use, 5-minute expiry, node-group-scoped — mint per
+      # batch. TLS is verified against the installed root anchor. If this
+      # step fails on certificate verification, STOP and investigate the
+      # trust store — do NOT set insecure_skip_verify: true to proceed.
+
+    - name: Bor — enable and start agent service
+      ansible.builtin.systemd:
+        name: bor-agent
+        enabled: true
+        state: started
+      when: not (bor_skip | bool)
+      # The agent connects to the policy port (8444, mTLS) after enrollment.
+
+    # ============ OpenVAS leg (agentless scan-user wiring; approved Option A) ============
+    # No agent installs. Wires a dedicated openvas-scan user per host with a
+    # restricted authorized_key; the scanner (kali-tsys) holds the private
+    # key and SSHes in for local security checks. Key generated on the
+    # scanner (AWX ad-hoc job 3885); private key never leaves the scanner.
+    - name: OpenVAS — create dedicated scan user (system, shell for ssh exec)
+      ansible.builtin.user:
+        name: "{{ openvas_scan_user }}"
+        system: true
+        create_home: true
+        home: "{{ openvas_scan_user_home }}"
+        shell: /bin/bash
+        password_lock: true
+      when: not (openvas_skip | bool)
+      # Shell required: OpenVAS local checks execute commands over ssh.
+      # password_lock: key-based auth only, no password login ever.
+
+    - name: OpenVAS — install restricted authorized_key (scanner-only)
+      ansible.posix.authorized_key:
+        user: "{{ openvas_scan_user }}"
+        key: "{{ openvas_scan_pubkey }}"
+        key_options: 'restrict,from="{{ openvas_scanner_source }}"'
+        state: present
+      when: not (openvas_skip | bool)
+      # restrict: no pty, no forwarding, no agent/X — command execution only.
+      # from=: only the scanner's Tailscale address may present this key.
 
   handlers:
     - name: Restart glpi-agent
       ansible.builtin.systemd:
         name: glpi-agent
+        state: restarted
+
+    - name: Restart beszel-agent
+      ansible.builtin.systemd:
+        name: beszel-agent
         state: restarted
