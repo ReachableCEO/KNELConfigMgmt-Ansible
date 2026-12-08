@@ -211,3 +211,13 @@ run_os_hardening_common: false
 run_os_hardening_ssh: false
 # Fleet SSH certificate CA trust onboarding (legacy + OpenBao, TrustedUserCAKeys) [#385]
 run_ssh_ca: true
+
+# Fleet agents (combined GLPI/Wazuh/PatchMon/Beszel/Bor/OpenVAS leg bundle —
+# playbooks/fleet_agents_deploy.yml; CR 561/RD#1402). Per-agent skip vars
+# live in the playbook itself; this toggle gates the whole bundle in the
+# node-provisioning flow. NOTE: run_security_wazuh stays the toggle for the
+# wazuh-agent ROLE in provisioning; the fleet bundle's wazuh leg is separate
+# (deb-pin path, manager-matched versions) and skipped by default ONLY when
+# run via its own Job Template (JT 39) — importing the bundle here makes
+# both paths converge on the same fleet state.
+run_fleet_agents: false
