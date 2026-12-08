@@ -88,6 +88,14 @@
     - role: security_2fa
       when: run_security_2fa | bool
 
+- name: Fleet agents — combined bundle (GLPI/Wazuh/PatchMon/Beszel/Bor/OpenVAS)
+  ansible.builtin.import_playbook: fleet_agents_deploy.yml
+  when: run_fleet_agents | default(false) | bool
+  # CR 561/RD#1402. import_playbook (NOT import_tasks): the bundle ships its
+  # own play vars — per-agent skip defaults (patchmon_skip/bor_skip true)
+  # and pinned server addresses travel with the play; import_tasks would
+  # strand them. Launch-time extra vars still override skips per run.
+
 - name: Security hardening — auditd / journald / logrotate
   hosts: all
   gather_facts: true
