@@ -1,0 +1,76 @@
+---
+# Fleet key-conformance tripwire (weekly, CR 444 canon; wired to AWX under
+# CR https://cmdb.knownelement.com/front/change.form.php?id=600 per founder
+# directive 2026-12-03: no automations in OWUI, all in AWX).
+#
+# Per-host verdict (report semantics — job stays green, drift prints):
+#   VERIFIED = hostname FQDN conforms AND fleet SSH CA present AND trusted
+#   FAILED   = reachable but conformance failed (auth/CA/name drift)
+#   DARK     = unreachable (down or DNS-dead) — compared vs dark baseline
+#   EXCLUDED = GLPI-imported non-host CI (name fails ^[a-z0-9-]+$); the
+#              glpi-cmdb source currently floods inventory 3 with app/LOB/
+#              domain CIs — upstream data-quality issue, tracked on CR 600.
+#
+# Baselines (playbooks/files/): ok-post566.txt (44 hosts) /
+# unre-post566.txt (32 hosts), cut 2026-12-09 from AWX ad-hoc job 3970
+# (post-CR-566 credential-80 world). Drift classes printed by
+# tripwire_compare.py: NEW-OK / REGRESSION / NEW-DARK / NO-DRIFT.
+- name: Fleet key-conformance tripwire
+  hosts: all
+  gather_facts: false
+  ignore_unreachable: true
+  vars:
+    tw_ca_fp: "SHA256:/+aCWQnlFXfzGE2cE02ewc7Cz9ax0OLAImGEzXzPlH4"
+  tasks:
+    - name: Conformance probe (per host; skipped for non-host CI names)
+      ansible.builtin.shell: |
+        set -o pipefail
+        fqdn="$(hostname -f 2>/dev/null || true)"
+        short="$(printf %s "$fqdn" | cut -d. -f1)"
+        inv="{{ inventory_hostname }}"
+        ca_hit=0
+        for f in /etc/ssh/ssh_user_known_hosts /etc/ssh/ssh_known_hosts; do
+          if [ -r "$f" ] && ssh-keygen -lf "$f" 2>/dev/null | grep -F "{{ tw_ca_fp }}" >/dev/null; then
+            ca_hit=1
+          fi
+        done
+        if [ "$ca_hit" = 1 ] && { [ "$fqdn" = "$inv" ] || [ "$short" = "$inv" ]; }; then
+          echo "VERIFIED fqdn=${fqdn:-none}"
+        else
+          echo "FAILED fqdn=${fqdn:-none} ca=$ca_hit"
+          exit 1
+        fi
+      when: inventory_hostname is match('^[a-z0-9-]+$')
+      register: tw_probe
+      changed_when: false
+      failed_when: false
+      ignore_errors: true
+
+    - name: Classify host state
+      ansible.builtin.set_fact:
+        tw_state: >-
+          {{ 'excluded' if not (inventory_hostname is match('^[a-z0-9-]+$'))
+             else 'unreachable' if (tw_probe.unreachable | default(false))
+             else 'ok' if (tw_probe.rc | default(-1)) == 0
+             else 'failed' }}
+
+    - name: Tripwire drift report (run once, prints drift classes)
+      ansible.builtin.command:
+        argv:
+          - "{{ playbook_dir }}/files/tripwire_compare.py"
+          - "{{ playbook_dir }}/files/ok-post566.txt"
+          - "{{ playbook_dir }}/files/unre-post566.txt"
+          - "{{ hostvars | dict2items | selectattr('value.tw_state', 'defined') | selectattr('value.tw_state', 'equalto', 'ok') | map(attribute='key') | list | sort | join(',') }}"
+          - "{{ hostvars | dict2items | selectattr('value.tw_state', 'defined') | selectattr('value.tw_state', 'equalto', 'unreachable') | map(attribute='key') | list | sort | join(',') }}"
+          - "{{ hostvars | dict2items | selectattr('value.tw_state', 'defined') | selectattr('value.tw_state', 'equalto', 'failed') | map(attribute='key') | list | sort | join(',') }}"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      register: tw_compare
+      changed_when: false
+      failed_when: false
+
+    - name: Print drift report
+      ansible.builtin.debug:
+        msg: "{{ tw_compare.stdout_lines | default(['compare script did not run']) }}"
+      run_once: true
