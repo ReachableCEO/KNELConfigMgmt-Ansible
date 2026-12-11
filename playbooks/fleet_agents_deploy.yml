@@ -772,7 +772,8 @@
     - name: Update CA certificates
       ansible.builtin.command:
         cmd: update-ca-certificates
-      changed_when: "'added' in stdout or 'removed' in stdout"
+      register: cacert_update
+      changed_when: "'added' in cacert_update.stdout or 'removed' in cacert_update.stdout"
       # Fires only when a Bor CA anchor file actually changed. Runs BEFORE
       # the deb fetch (flush_handlers) so TLS to the server verifies.
 
