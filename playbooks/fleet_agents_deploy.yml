@@ -29,12 +29,19 @@
 #            (v0.21.2, 65+ systems; end-to-end enrollment PROVEN 2026-12-08
 #            live test 3). Universal token is a launch-time extra var until
 #            the founder vaults it (no KV write from the COO seat).
-#   bor      skip=false mechanics LANDED — server LIVE at bor.knel.net
-#            (enrollment port 8443 TLS-verified against the KNEL Vault Fleet
-#            CA chain; deb mirror 192.168.3.252:8080 sha256-verified). BUT
-#            skip=true stays until the founder mints an enrollment token
-#            (single-use, 5-min expiry, node-group-scoped) and an API account,
-#            and vaults them. Tokens are minted per batch at launch.
+#   bor      skip=true  — server LIVE at bor.knel.net (enrollment port 8443,
+#            TLS-verified). Deb source = the server's own signed /agent/ repo
+#            (all three debs verified 2026-12-11; the netinfra mirror LACKS
+#            the ppc64el deb — its SHA256SUMS lists a file it does not serve).
+#            TRUST: the server serves the LEAF ONLY, so the playbook installs
+#            BOTH the root AND the intermediate CA (root alone = verify fail,
+#            tested 2026-12-11). TOKENS: single-use, 5-min expiry, node-group
+#            scoped — ONE PER HOST, minted per batch via BOR_ADMIN_TOKEN on
+#            the enrollment gRPC (CreateEnrollmentToken) or the web UI. Token
+#            reaches the agent on STDIN (--token-file /dev/stdin), never argv.
+#            skip stays true until the founder sets bor_admin_token as a
+#            launch-time extra var (vaulted, BOR_ADMIN_TOKEN server.yaml
+#            security.admin_token — empty on the server disables minting).
 #   openvas  skip=false — agentless: wires a dedicated openvas-scan user with
 #            a restricted authorized_key pinned in this playbook (public
 #            material). No server dependency; scanner = kali-tsys
@@ -45,7 +52,8 @@
 # never argv, never git; tasks carrying them are no_log):
 #   beszel_token        — hub universal token (until vaulted)
 #   patchmon_enroll_key / patchmon_enroll_secret — auto-enrollment pair
-#   bor_enroll_token    — one-time node-group enrollment token (per batch)
+#   bor_admin_token     — server BOR_ADMIN_TOKEN (server.yaml security.admin_token;
+#                         mints per-host enrollment tokens; launch-time injection)
 #
 # PIN PROVENANCE (do not chase latest; move pins by editing vars together):
 #   wazuh amd64 4.14.7-1  sha256 5276281b62e887065ecc14d4463cea529cf418529538c8edd6769c9ec550213f
@@ -55,9 +63,13 @@
 #   glpi-agent 1.19-1 (all-arch) sha256 86e3ff59d27af43849601e8eba86d79324e452d011a5d25954eca322b5e73d36
 #   beszel-agent 0.21.2 debs — GitHub release v0.21.2 asset digests, verified
 #     against live downloads 2026-12-08 (amd64/arm64/armv6/armv7/ppc64le).
-#   bor-agent 0.10.1 debs — mirror SHA256SUMS at
-#     http://192.168.3.252:8080/ca/dist/bor/0.10.1/ (amd64/arm64/ppc64el only —
+#   bor-agent 0.10.1 debs — served by the Bor server's own signed repo at
+#     https://bor.knel.net:8443/agent/ (manifest.json, amd64/arm64/ppc64el;
 #     NO armv7/armhf Bor builds exist; unsupported arches fail loudly per host).
+#     Same sha256 pins as the mirror's SHA256SUMS — but the mirror is MISSING
+#     the ppc64el file (404, verified 2026-12-11), so the server repo is the
+#     source of truth. CAUTION: /agent/ is on the TLS port — the CA anchor tasks
+#     must run BEFORE the deb fetch.
 
 - name: Fleet agents — combined deployment (GLPI, Wazuh, PatchMon, Beszel, Bor, OpenVAS)
   hosts: all
@@ -103,19 +115,37 @@
       armv6l:  { suffix: "armv6",   sha256: "a7ffa8f3b5d78909a3269a1befac7ecd97c47fc40ac53a3afc84ca8f325454f2" }
       armv7l:  { suffix: "armv7",   sha256: "f3fc7165949e7d469d26953fc64e5658d661be91e0b0f2ec6ae9dc13639acd80" }
       ppc64le: { suffix: "ppc64le", sha256: "3aa71992b9627acbacfef35f9154c5682e6ed95cac88686da22bf0d6f49e032d" }
-    # --- Bor leg (server LIVE: bor.knel.net; mechanics verified 2026-12-08) ---
+    # --- Bor leg (server LIVE: bor.knel.net; mechanics verified 2026-12-11) ---
     bor_server_address: "bor.knel.net"    # no port in config; ports below
     bor_enrollment_port: "8443"
     bor_policy_port: "8444"
     bor_agent_version: "0.10.1"
-    bor_mirror: "http://192.168.3.252:8080/ca/dist/bor/{{ bor_agent_version }}"
+    # Deb source: the server's own signed /agent/ repo (NOT the netinfra mirror
+    # — it 404s the ppc64el deb). TLS port, so CA trust must land first (it does:
+    # anchor tasks precede the fetch).
+    bor_deb_base: "https://bor.knel.net:{{ bor_enrollment_port }}/agent/deb"
+    bor_deb_suffix:
+      x86_64:  "amd64"
+      aarch64: "arm64"
+      ppc64le: "ppc64el"
     bor_deb_sha256:
       x86_64:  "3a059c5ccd41a73295e7f964000ac2a3a94b86eb47a0a2868ff9a013312cbbee"  # bor-agent_0.10.1_amd64.deb
       aarch64: "f770d247a46c2986aba1e885e22da25692fa95a518dc5b797d4392e22e4e9899"  # bor-agent_0.10.1_arm64.deb
       ppc64le: "e33aedf082c222d92e6a95d35964f35901fbfe3ba65c248ca3acebe0064605d4"  # bor-agent_0.10.1_ppc64el.deb
-    bor_enroll_token: ""          # one-time token (launch-time injection, per batch)
-    bor_ca_anchor_src: "bor-knel-vault-fleet-chain.crt"  # playbooks/files/ (root CA, public)
-    bor_ca_anchor_dest: "/usr/local/share/ca-certificates/knel-vault-fleet-root.crt"
+    bor_node_group_id: ""         # node-group ID (NOT name) for token minting;
+                                  # read the ID from the UI (Node Groups page) and
+                                  # pass at launch; fail-fast below enforces it
+    bor_admin_token: ""           # BOR_ADMIN_TOKEN — mints per-host enrollment
+                                  # tokens via CreateEnrollmentToken gRPC at launch
+                                  # (launch-time injection, vaulted, no_log tasks)
+    bor_ca_anchor_root_src: "bor-knel-vault-fleet-chain.crt"    # playbooks/files/ (root CA, public)
+    bor_ca_anchor_int_src: "knel-vault-int-2026.pem"            # playbooks/files/ (intermediate, public)
+    bor_ca_anchor_root_dest: "/usr/local/share/ca-certificates/knel-vault-fleet-root.crt"
+    bor_ca_anchor_int_dest: "/usr/local/share/ca-certificates/knel-vault-int-2026.crt"
+    # NOTE on naming: the Nov-28 fleet trust push already planted this SAME root
+    # + int as knel-vault-root-2026.crt / knel-vault-int-2026.crt on 12 hosts.
+    # update-ca-certificates dedupes by subject, so the second copy is inert; the
+    # separate name keeps the Bor leg self-contained for hosts outside that push.
     # --- OpenVAS leg (agentless scan-user wiring; scanner = kali-tsys) ---
     openvas_scan_user: "openvas-scan"
     openvas_scan_user_home: "/var/lib/openvas-scan"
@@ -175,14 +205,19 @@
     - name: Fail fast when Bor launch vars are missing (leg enabled)
       ansible.builtin.fail:
         msg: >-
-          bor_enroll_token is a required launch-time extra var. Tokens are
-          single-use, expire in 5 minutes, and are scoped to a node group —
-          mint one per batch from the Bor UI (Node Groups page) or the REST
-          API and pass it at launch. CAUTION: server enrollment rate limit
-          is 60/min by default; batch sizes above that need the limit raised.
+          bor_admin_token is a required launch-time extra var when the Bor leg
+          is enabled: enrollment tokens are single-use and node-group-scoped,
+          so the playbook mints ONE FRESH TOKEN PER HOST via the server's
+          CreateEnrollmentToken gRPC (x-admin-token = BOR_ADMIN_TOKEN, set in
+          server.yaml security.admin_token — minted tokens bypass JWT auth).
+          Get it from the vault (item knel/creds/bor) or ask the founder to
+          set it. bor_node_group_id is ALSO required: minting targets a node
+          group by ID (not name) — read the ID from the UI Node Groups page.
+          Per-IP rate limit is 60 enrollments/min — one per host, each
+          host its own IP, so fleet batches are fine.
       when:
         - not (bor_skip | bool)
-        - bor_enroll_token | length == 0
+        - bor_admin_token | length == 0 or bor_node_group_id | length == 0
 
   tasks:
     # ==================== GLPI leg (proven: JT 28, CR 351) ====================
@@ -471,12 +506,16 @@
         - beszel_vendor_bin.stat is defined
         - beszel_vendor_bin.stat.exists | default(false)
 
-    # ============ Bor leg (server LIVE: bor.knel.net; mechanics verified 2026-12-08) ============
-    # Flow: install root-CA anchor into the system trust store (the config
-    # sets insecure_skip_verify: false — TLS verified against the KNEL Vault
-    # Fleet chain), install the pinned deb from the internal mirror, write
-    # /etc/bor/config.yaml (dpkg conffile), enroll ONCE (guard: agent.crt),
-    # enable+start. Enrollment is idempotent-guarded; the token is one-time.
+    # ============ Bor leg (server LIVE: bor.knel.net; mechanics verified 2026-12-11) ============
+    # Flow: install root + intermediate CA anchors into the system trust store
+    # (the server serves its LEAF ONLY — a root-only store CANNOT build the
+    # chain; verified 2026-12-11: root-only = verify code 21, root+int = OK),
+    # fetch the pinned deb from the server's own signed /agent/ repo, write
+    # /etc/bor/config.yaml (dpkg conffile), mint ONE per-host enrollment token
+    # via CreateEnrollmentToken (gRPC on the enrollment port, x-admin-token
+    # metadata = BOR_ADMIN_TOKEN), enroll via --token-file /dev/stdin (token
+    # never on argv, never on disk — vendor-deprecated --token leaks in ps),
+    # enable+start. Enrollment is idempotent-guarded (agent.crt).
     - name: Bor — refuse unsupported architectures (no armv7/armhf builds)
       ansible.builtin.fail:
         msg: >-
@@ -490,36 +529,64 @@
 
     - name: Bor — install KNEL Vault Fleet root CA anchor (system trust store)
       ansible.builtin.copy:
-        src: "{{ bor_ca_anchor_src }}"
-        dest: "{{ bor_ca_anchor_dest }}"
+        src: "{{ bor_ca_anchor_root_src }}"
+        dest: "{{ bor_ca_anchor_root_dest }}"
         owner: root
         group: root
         mode: "0644"
       when: not (bor_skip | bool)
-      # Root CA only (valid 2026-12-01..2036): leaf (1-year) and intermediate
-      # (2031) are served by the server and verified against this anchor.
+      notify: Update CA certificates
 
-    - name: Bor — update CA certificates (activate the anchor)
-      ansible.builtin.command:
-        cmd: update-ca-certificates
-      register: bor_cacert_update
-      changed_when: "'1 added' in bor_cacert_update.stdout"
+    - name: Bor — install KNEL Vault Fleet intermediate CA anchor (chain build)
+      ansible.builtin.copy:
+        src: "{{ bor_ca_anchor_int_src }}"
+        dest: "{{ bor_ca_anchor_int_dest }}"
+        owner: root
+        group: root
+        mode: "0644"
       when: not (bor_skip | bool)
+      notify: Update CA certificates
+      # MANDATORY: the server handshake presents the leaf cert only, so the
+      # intermediate must be locally trusted or TLS verification fails.
+      # (int CA: CN=KNEL Vault Fleet Intermediate CA, 2026-12-01..2031-11-30)
 
-    - name: Bor — fetch pinned agent deb from the internal mirror
+    - name: Bor — install grpcurl (token minting needs it)
+      ansible.builtin.apt:
+        name: grpcurl
+        state: present
+      when: not (bor_skip | bool)
+      # Universe repo on Ubuntu; on Debian it ships via bookworm-backports
+      # or upstream binary. If apt cannot find it, the mint task fails loudly
+      # and the operator falls back to minting in the web UI.
+
+    - name: Bor — update CA certificates (activate the anchors, flush handlers)
+      ansible.builtin.meta: flush_handlers
+      # The deb fetch and enrollment both speak TLS to the server; anchors
+      # must be ACTIVE in the trust store before either. flush_handlers has
+      # no when: guard — it is a no-op unless a handler was notified, and only
+      # the Bor CA tasks notify while bor_skip is true-by-default.
+      # NOTE: flushing also fires OTHER legs' pending handlers early (glpi
+      # config writes) — harmless: they are idempotent restarts, and any
+      # further task changes re-notify at end of play anyway.
+
+    - name: Bor — fetch pinned agent deb from the server's signed repo
       ansible.builtin.get_url:
-        url: "{{ bor_mirror }}/bor-agent_{{ bor_agent_version }}_{{ {'x86_64': 'amd64', 'aarch64': 'arm64', 'ppc64le': 'ppc64el'}[ansible_facts['machine']] }}.deb"
+        url: "{{ bor_deb_base }}/bor-agent_{{ bor_agent_version }}_{{ bor_deb_suffix[ansible_facts['machine']] }}.deb"
         dest: /tmp/bor-agent_pinned.deb
         mode: "0644"
         checksum: "sha256:{{ bor_deb_sha256[ansible_facts['machine']] }}"
         timeout: 180
       when: not (bor_skip | bool)
+      # Server repo (manifest.json-verified) — NOT the netinfra mirror:
+      # the mirror's SHA256SUMS lists a ppc64el deb it does not serve (404).
+      # get_url validates TLS against the just-activated system trust store.
 
     - name: Bor — install pinned agent package
       ansible.builtin.apt:
         deb: /tmp/bor-agent_pinned.deb
         state: present
       when: not (bor_skip | bool)
+      notify: Restart bor-agent
       # postinst only restarts on UPGRADE when agent.crt exists (enrollment
       # persisted across upgrades by design). Fresh installs: we start it.
 
@@ -543,6 +610,9 @@
         group: root
         mode: "0600"
       when: not (bor_skip | bool)
+      notify: Restart bor-agent
+      # Config written after install: a deb upgrade would otherwise restart
+      # with the PACKAGED config; this notify enforces OUR config on re-runs.
 
     - name: Bor — check enrollment state (agent.crt presence)
       ansible.builtin.stat:
@@ -550,19 +620,67 @@
       register: bor_enrolled
       when: not (bor_skip | bool)
 
-    - name: Bor — enroll with the one-time token (only when not enrolled)
-      ansible.builtin.command:
-        cmd: /usr/bin/bor-agent --token {{ bor_enroll_token }}
+    - name: Bor — ship the enrollment proto for grpcurl (no reflection)
+      ansible.builtin.copy:
+        src: enrollment.proto
+        dest: /usr/share/bor/proto/enrollment.proto
+        owner: root
+        group: root
+        mode: "0644"
+      when: not (bor_skip | bool)
+      # Upstream proto/enrollment/enrollment.proto from VuteTech/bor master,
+      # fetched 2026-12-11. grpcurl -proto needs it in CWD or -import-path.
+
+    - name: Bor — mint a per-host enrollment token (CreateEnrollmentToken)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        token=$(grpcurl \
+          -import-path /usr/share/bor/proto \
+          -proto enrollment.proto \
+          -H "x-admin-token: {{ bor_admin_token }}" \
+          -d '{"node_group_id": "{{ bor_node_group_id }}"}' \
+          {{ bor_server_address }}:{{ bor_enrollment_port }} \
+          bor.enrollment.v1.EnrollmentService/CreateEnrollmentToken \
+          2>/dev/null | sed -n 's/.*"token": *"\([^"]*\)".*/\1/p')
+        [ -n "$token" ] || { echo "FAIL: no token in CreateEnrollmentToken response" >&2; exit 1; }
+        printf '%s' "$token"
+      args:
+        executable: /bin/bash
+      register: bor_minted_token
+      changed_when: true
+      no_log: true
+      when:
+        - not (bor_skip | bool)
+        - not (bor_enrolled.stat.exists | default(false))
+      # One fresh token per host: tokens are single-use, so a shared token
+      # cannot enroll a batch. Response shape is protobuf JSON; the sed
+      # extracts the token field. Runs BEFORE the token's 5-minute clock
+      # starts — mint, then immediately enroll below.
+      # grpcurl defaults to TLS (no -plaintext: the enrollment port is
+      # TLS-only, verified) and uses the system trust store, which by this
+      # point has the root+int anchors ACTIVE. -proto enrollment.proto: the
+      # server exposes NO reflection (checked docs + upstream tree 2026-12-11).
+      # The proto file is fetched from playbooks/files/ by the task below.
+
+    - name: Bor — enroll with the minted token (stdin, never argv)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        printf '%s' "$BOR_ENROLLMENT_TOKEN" | /usr/bin/bor-agent --token-file /dev/stdin
+      args:
+        executable: /bin/bash
+      environment:
+        BOR_ENROLLMENT_TOKEN: "{{ bor_minted_token.stdout }}"
       when:
         - not (bor_skip | bool)
         - not (bor_enrolled.stat.exists | default(false))
       register: bor_enroll_run
       changed_when: bor_enroll_run.rc == 0
       no_log: true
-      # Token: single-use, 5-minute expiry, node-group-scoped — mint per
-      # batch. TLS is verified against the installed root anchor. If this
-      # step fails on certificate verification, STOP and investigate the
-      # trust store — do NOT set insecure_skip_verify: true to proceed.
+      # --token-file /dev/stdin is the vendor pattern (their own deploy
+      # wizard uses it): the token appears in no process listing and no
+      # file. TLS is verified against the root+int anchors installed above.
+      # If this step fails on certificate verification, STOP and investigate
+      # the trust store — do NOT set insecure_skip_verify: true to proceed.
 
     - name: Bor — enable and start agent service
       ansible.builtin.systemd:
@@ -609,3 +727,17 @@
       ansible.builtin.systemd:
         name: beszel-agent
         state: restarted
+
+    - name: Update CA certificates
+      ansible.builtin.command:
+        cmd: update-ca-certificates
+      changed_when: "'added' in stdout or 'removed' in stdout"
+      # Fires only when a Bor CA anchor file actually changed. Runs BEFORE
+      # the deb fetch (flush_handlers) so TLS to the server verifies.
+
+    - name: Restart bor-agent
+      ansible.builtin.systemd:
+        name: bor-agent
+        state: restarted
+      # Notified on deb upgrade and on config write — keeps the running
+      # agent pinned to the playbook-managed config on every re-run.
