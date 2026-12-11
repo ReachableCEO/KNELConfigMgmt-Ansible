@@ -675,6 +675,54 @@
       # If this step fails on certificate verification, STOP and investigate
       # the trust store — do NOT set insecure_skip_verify: true to proceed.
 
+    - name: Bor — extend agent trust bundle with Vault root+int (deployed server ignores agent_trust)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CA=/var/lib/bor/agent/ca.crt
+        [ -f "$CA" ] || { echo "FAIL: $CA missing" >&2; exit 1; }
+        CHANGED=0
+        TMP=$(mktemp -d)
+        trap 'rm -rf "$TMP"' EXIT
+        # fingerprints of certs already in the bundle
+        awk -v d="$TMP" 'BEGIN{n=0} /BEGIN CERTIFICATE/{n++; f=sprintf("%s/ca-%d.pem", d, n)} f{print > f} /END CERTIFICATE/{close(f); f=""}' "$CA"
+        for cafile in "$TMP"/ca-*.pem; do
+          [ -f "$cafile" ] || continue
+          openssl x509 -in "$cafile" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 >> "$TMP/fps.txt"
+        done
+        touch "$TMP/fps.txt"
+        for anchor in "{{ bor_ca_anchor_int_dest }}" "{{ bor_ca_anchor_root_dest }}"; do
+          fp=$(openssl x509 -in "$anchor" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)
+          [ -n "$fp" ] || { echo "FAIL: cannot read anchor $anchor" >&2; exit 1; }
+          if ! grep -qF "$fp" "$TMP/fps.txt"; then
+            cat "$anchor" >> "$CA"
+            echo "$fp" >> "$TMP/fps.txt"
+            CHANGED=1
+          fi
+        done
+        echo "appended=$CHANGED"
+        exit 0
+      args:
+        executable: /bin/bash
+      register: bor_ca_chain_append
+      changed_when: "bor_ca_chain_append.stdout | regex_search('appended=1')"
+      when:
+        - not (bor_skip | bool)
+        - not (bor_enrolled.stat.exists | default(false))
+      notify: Restart bor-agent
+      # Deployed bor-server 0.10.1 predates ca.agent_trust (upstream
+      # server/internal/config/config.go): the key is silently ignored and
+      # enrollment hands out a 1-cert bundle (Agent CA only, sha256
+      # c941a96d…, canary v7 job 4311). The agent then fails mTLS to 8444
+      # with "x509: certificate signed by unknown authority" because the
+      # server leaf is issued by the KNEL Vault Fleet Intermediate CA.
+      # Upstream master's chain mode would include the issuers; the deployed
+      # binary cannot. We therefore extend the agent's trust bundle on the
+      # target with the same root+int anchors this playbook already ships
+      # (public material, no secrets), idempotently (subject-level check),
+      # and restart the agent. When bor-server is upgraded to a build with
+      # agent_trust=chain support, this task becomes a no-op and can be
+      # removed.
+
     - name: Bor — enable and start agent service
       ansible.builtin.systemd:
         name: bor-agent
