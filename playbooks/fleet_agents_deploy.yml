@@ -139,6 +139,15 @@
       x86_64:  "3a059c5ccd41a73295e7f964000ac2a3a94b86eb47a0a2868ff9a013312cbbee"  # bor-agent_0.10.1_amd64.deb
       aarch64: "f770d247a46c2986aba1e885e22da25692fa95a518dc5b797d4392e22e4e9899"  # bor-agent_0.10.1_arm64.deb
       ppc64le: "e33aedf082c222d92e6a95d35964f35901fbfe3ba65c248ca3acebe0064605d4"  # bor-agent_0.10.1_ppc64el.deb
+    # Pre-AVX x86 fallback: vendor amd64 deb SIGILLs on CPUs without AVX
+    # (Westmere/QEMU vCPU 2.5+, 17 hosts). KNEL self-build from vendor master
+    # source, GOAMD64=v1 (empirically verified on pfv-tsys5, CR for this work).
+    # bor_preavx_deb_* override the vendor URL+sha for x86_64 only, at launch:
+    #   bor_preavx: true + x86_64 host → knel1 deb instead of vendor deb.
+    # Version 0.10.1~knel1 sorts HIGHER than 0.10.1 so apt upgrades cleanly.
+    bor_preavx: false
+    bor_preavx_deb_file: "bor-agent_0.10.1-knel1_amd64.deb"
+    bor_preavx_deb_sha256: "623ba292078c8cea0a8c0458254c6a4502ca324e08136455bfc29d5512e8b3f3"  # same file
     bor_node_group_id: ""         # node-group ID (NOT name) for token minting;
                                   # read the ID from the UI (Node Groups page) and
                                   # pass at launch; fail-fast below enforces it
@@ -560,14 +569,17 @@
       # config writes) — harmless: they are idempotent restarts, and any
       # further task changes re-notify at end of play anyway.
 
-    - name: Bor — fetch pinned agent deb from the server's signed repo
+    - name: Bor — fetch pinned agent deb (vendor, or KNEL pre-AVX build for x86_64)
       ansible.builtin.get_url:
-        url: "{{ bor_deb_base }}/bor-agent_{{ bor_agent_version }}_{{ bor_deb_suffix[ansible_facts['machine']] }}.deb"
+        url: "{{ bor_deb_base }}/{{ (bor_preavx | bool and ansible_facts['machine'] == 'x86_64') | ternary(bor_preavx_deb_file, 'bor-agent_' ~ bor_agent_version ~ '_' ~ bor_deb_suffix[ansible_facts['machine']] ~ '.deb') }}"
         dest: /tmp/bor-agent_pinned.deb
         mode: "0644"
-        checksum: "sha256:{{ bor_deb_sha256[ansible_facts['machine']] }}"
+        checksum: "sha256:{{ (bor_preavx | bool and ansible_facts['machine'] == 'x86_64') | ternary(bor_preavx_deb_sha256, bor_deb_sha256[ansible_facts['machine']]) }}"
         timeout: 180
       when: not (bor_skip | bool)
+      # On pre-AVX x86 hosts the vendor deb SIGILLs (no AVX: Westmere E56xx,
+      # QEMU vCPU 2.5+). bor_preavx=true swaps in the KNEL GOAMD64=v1 build
+      # (0.10.1~knel1, sorts higher than vendor 0.10.1 → clean apt upgrade)
       # Server repo (manifest.json-verified) — NOT the netinfra mirror:
       # the mirror's SHA256SUMS lists a ppc64el deb it does not serve (404).
       # get_url validates TLS against the just-activated system trust store.
