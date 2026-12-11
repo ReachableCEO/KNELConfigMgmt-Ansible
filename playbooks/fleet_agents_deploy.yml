@@ -416,13 +416,20 @@
       when: not (patchmon_skip | bool)
       # The script embeds a bootstrap token — no_log, mode 0700, /tmp only.
 
+    # stdin discipline (2026-12-11, AWX jobs 4131/4226): the script's date/time
+    # gate is `if [ -t 0 ]; then ... read -r` — under AWX's pty that read
+    # blocks forever (job 4226: 18-min hang, canceled by operator); with stdin
+    # closed it EOFs to "installation cancelled" (job 4131: died in 4s).
+    # `</dev/null` selects the script's own non-tty branch (warn + continue);
+    # `timeout` bounds any future hang instead of wedging the job template.
     - name: PatchMon — run the server-issued install script
-      ansible.builtin.command:
-        cmd: /bin/bash /tmp/patchmon-install.sh
+      ansible.builtin.shell:
+        cmd: /bin/bash /tmp/patchmon-install.sh < /dev/null
       register: patchmon_install
       no_log: true
       changed_when: "'Installed' in patchmon_install.stdout | default('')"
       when: not (patchmon_skip | bool)
+      timeout: 300
 
     - name: PatchMon — service is active
       ansible.builtin.systemd:
