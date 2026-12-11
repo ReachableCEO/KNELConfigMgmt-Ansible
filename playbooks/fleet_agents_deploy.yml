@@ -117,6 +117,11 @@
       ppc64le: { suffix: "ppc64le", sha256: "3aa71992b9627acbacfef35f9154c5682e6ed95cac88686da22bf0d6f49e032d" }
     # --- Bor leg (server LIVE: bor.knel.net; mechanics verified 2026-12-11) ---
     bor_server_address: "bor.knel.net"    # no port in config; ports below
+    bor_server_host: "pfv-netinfra-01"    # inventory name of the bor server;
+                                          # token minting delegates here so
+                                          # grpcurl lives on ONE host only
+    bor_grpcurl_tarball: "https://github.com/fullstorydev/grpcurl/releases/download/v1.9.1/grpcurl_1.9.1_linux_x86_64.tar.gz"
+    bor_grpcurl_sha256: "588c9c429476d9ed66cd3b2ae32283a6da36e0cfbb7e446f5d6a1b68dc770214"
     bor_enrollment_port: "8443"
     bor_policy_port: "8444"
     bor_agent_version: "0.10.1"
@@ -550,14 +555,41 @@
       # intermediate must be locally trusted or TLS verification fails.
       # (int CA: CN=KNEL Vault Fleet Intermediate CA, 2026-12-01..2031-11-30)
 
-    - name: Bor — install grpcurl (token minting needs it)
-      ansible.builtin.apt:
-        name: grpcurl
-        state: present
+    - name: Bor — fetch pinned grpcurl tarball (bor server, mint host)
+      ansible.builtin.get_url:
+        url: "{{ bor_grpcurl_tarball }}"
+        dest: /tmp/grpcurl.tgz
+        mode: "0644"
+        checksum: "sha256:{{ bor_grpcurl_sha256 }}"
+        timeout: 120
+      delegate_to: "{{ bor_server_host }}"
       when: not (bor_skip | bool)
-      # Universe repo on Ubuntu; on Debian it ships via bookworm-backports
-      # or upstream binary. If apt cannot find it, the mint task fails loudly
-      # and the operator falls back to minting in the web UI.
+      # grpcurl is NOT packaged in Debian 13 trixie (verified 2026-12-11 on
+      # canary job 4262: no apt candidate even with backports enabled; the
+      # original comment claiming bookworm-backports ships it was wrong).
+      # Minting now runs ON the bor server via delegate_to, so we install the
+      # pinned upstream binary there ONCE instead of on 248 fleet hosts.
+
+    - name: Bor — unpack grpcurl to /usr/local/bin (bor server only)
+      ansible.builtin.unarchive:
+        src: /tmp/grpcurl.tgz
+        dest: /usr/local/bin
+        remote_src: true
+        mode: "0755"
+      delegate_to: "{{ bor_server_host }}"
+      when: not (bor_skip | bool)
+
+    - name: Bor — ship enrollment proto to the bor server
+      ansible.builtin.copy:
+        src: enrollment.proto
+        dest: /usr/share/bor/proto/enrollment.proto
+        owner: root
+        group: root
+        mode: "0644"
+      delegate_to: "{{ bor_server_host }}"
+      when: not (bor_skip | bool)
+      # Upstream proto/enrollment/enrollment.proto from VuteTech/bor master,
+      # fetched 2026-12-11. grpcurl -proto needs it in CWD or -import-path.
 
     - name: Bor — update CA certificates (activate the anchors, flush handlers)
       ansible.builtin.meta: flush_handlers
@@ -620,17 +652,6 @@
       register: bor_enrolled
       when: not (bor_skip | bool)
 
-    - name: Bor — ship the enrollment proto for grpcurl (no reflection)
-      ansible.builtin.copy:
-        src: enrollment.proto
-        dest: /usr/share/bor/proto/enrollment.proto
-        owner: root
-        group: root
-        mode: "0644"
-      when: not (bor_skip | bool)
-      # Upstream proto/enrollment/enrollment.proto from VuteTech/bor master,
-      # fetched 2026-12-11. grpcurl -proto needs it in CWD or -import-path.
-
     - name: Bor — mint a per-host enrollment token (CreateEnrollmentToken)
       ansible.builtin.shell: |
         set -euo pipefail
@@ -646,6 +667,7 @@
         printf '%s' "$token"
       args:
         executable: /bin/bash
+      delegate_to: "{{ bor_server_host }}"
       register: bor_minted_token
       changed_when: true
       no_log: true
