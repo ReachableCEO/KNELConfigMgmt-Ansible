@@ -36,11 +36,11 @@
 #            TRUST: the server serves the LEAF ONLY, so the playbook installs
 #            BOTH the root AND the intermediate CA (root alone = verify fail,
 #            tested 2026-12-11). TOKENS: single-use, 5-min expiry, node-group
-#            scoped — ONE PER HOST, minted per batch via BOR_ADMIN_TOKEN on
-#            the enrollment gRPC (CreateEnrollmentToken) or the web UI. Token
-#            reaches the agent on STDIN (--token-file /dev/stdin), never argv.
-#            skip stays true until the founder sets bor_admin_token as a
-#            launch-time extra var (vaulted, BOR_ADMIN_TOKEN server.yaml
+#            scoped — ONE PER HOST, minted ON the bor server via its web API
+#            (login + POST /node-groups/{id}/tokens; password read on-host).
+#            Token reaches the agent on STDIN (--token-file /dev/stdin),
+#            never argv.
+#            bor_node_group_id is the ONLY required bor launch var.
 #            security.admin_token — empty on the server disables minting).
 #   openvas  skip=false — agentless: wires a dedicated openvas-scan user.
 #            CERT-ERA (2026-12-11, CR 515): the scanner authenticates with an
@@ -59,8 +59,10 @@
 # never argv, never git; tasks carrying them are no_log):
 #   beszel_token        — hub universal token (until vaulted)
 #   patchmon_enroll_key / patchmon_enroll_secret — auto-enrollment pair
-#   bor_admin_token     — server BOR_ADMIN_TOKEN (server.yaml security.admin_token;
-#                         mints per-host enrollment tokens; launch-time injection)
+#   bor: NO launch-time secrets — the mint logs into the web API on the
+#        bor server itself (password from {{ bor_web_secrets_file }}, root-only,
+#        on-host); only the per-host 5-min single-use enrollment token
+#        crosses from the bor server to each target.
 #
 # PIN PROVENANCE (do not chase latest; move pins by editing vars together):
 #   wazuh amd64 4.14.7-1  sha256 5276281b62e887065ecc14d4463cea529cf418529538c8edd6769c9ec550213f
@@ -148,9 +150,6 @@
     bor_node_group_id: ""         # node-group ID (NOT name) for token minting;
                                   # read the ID from the UI (Node Groups page) and
                                   # pass at launch; fail-fast below enforces it
-    bor_admin_token: ""           # BOR_ADMIN_TOKEN — mints per-host enrollment
-                                  # tokens via CreateEnrollmentToken gRPC at launch
-                                  # (launch-time injection, vaulted, no_log tasks)
     bor_ca_anchor_root_src: "bor-knel-vault-fleet-chain.crt"    # playbooks/files/ (root CA, public)
     bor_ca_anchor_int_src: "knel-vault-int-2026.pem"            # playbooks/files/ (intermediate, public)
     bor_ca_anchor_root_dest: "/usr/local/share/ca-certificates/knel-vault-fleet-root.crt"
@@ -224,19 +223,15 @@
     - name: Fail fast when Bor launch vars are missing (leg enabled)
       ansible.builtin.fail:
         msg: >-
-          bor_admin_token is a required launch-time extra var when the Bor leg
-          is enabled: enrollment tokens are single-use and node-group-scoped,
-          so the playbook mints ONE FRESH TOKEN PER HOST via the server's
-          CreateEnrollmentToken gRPC (x-admin-token = BOR_ADMIN_TOKEN, set in
-          server.yaml security.admin_token — minted tokens bypass JWT auth).
-          Get it from the vault (item knel/creds/bor) or ask the founder to
-          set it. bor_node_group_id is ALSO required: minting targets a node
-          group by ID (not name) — read the ID from the UI Node Groups page.
-          Per-IP rate limit is 60 enrollments/min — one per host, each
-          host its own IP, so fleet batches are fine.
+          bor_node_group_id is a required launch-time extra var when the Bor
+          leg is enabled: the mint mints per-host single-use tokens scoped
+          to that node group via the web API (password read on-host from
+          {{ bor_web_secrets_file }}). Read the ID from the web UI Node
+          Groups page. Per-IP rate limit is 60 enrollments/min — one per
+          host, each host its own IP, so fleet batches are fine.
       when:
         - not (bor_skip | bool)
-        - bor_admin_token | length == 0 or bor_node_group_id | length == 0
+        - bor_node_group_id | length == 0
 
   tasks:
     # ==================== GLPI leg (proven: JT 28, CR 351) ====================
