@@ -6,8 +6,8 @@
 # "extra vars" on the Job Template, or per-host in group_vars/host_vars.
 
 # ---------------------------------------------------------------------------
-# Users provisioned on every host. Keys under ssh_authorized_keys must already
-# exist in roles/security_ssh/files/authorized_keys/.
+# Users provisioned on every host. No static authorized_keys are deployed;
+# fleet SSH is AWX + Vault SSH CA only (CR 621 kill phase, directive 15).
 # ---------------------------------------------------------------------------
 managed_users:
   - name: root

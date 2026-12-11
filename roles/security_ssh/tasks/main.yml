@@ -1,9 +1,10 @@
 ---
 # SSH hardening — port of Modules/Security/secharden-ssh.sh.
 
-# Per-user authorized_keys. The legacy script wrote localuser's keys into both
-# localuser and subodev; replicate that mapping here. Deployed conditionally
-# based on whether each user actually exists (legacy LOCALUSER_CHECK / SUBODEV_CHECK).
+# Legacy authorized_keys deployment REMOVED (CR 621 kill phase, directive 15:
+# all SSH must be via AWX with Vault SSH CA certificates — no static key
+# files on any host). Fleet hosts trust the CA in /etc/ssh/vault_ssh_ca.pub.
+# Break-glass keys are managed out-of-band by the founder, not via KNELIAC.
 - name: Ensure root .ssh directory exists
   ansible.builtin.file:
     path: /root/.ssh
@@ -28,32 +29,6 @@
     owner: subodev
     group: subodev
     mode: "0700"
-  when: subodev_exists | bool
-
-- name: Deploy root authorized_keys
-  ansible.builtin.copy:
-    src: authorized_keys/root
-    dest: /root/.ssh/authorized_keys
-    owner: root
-    group: root
-    mode: "0400"
-
-- name: Deploy localuser authorized_keys (if user exists)
-  ansible.builtin.copy:
-    src: authorized_keys/localuser
-    dest: /home/localuser/.ssh/authorized_keys
-    owner: localuser
-    group: localuser
-    mode: "0400"
-  when: localuser_exists | bool
-
-- name: Deploy subodev authorized_keys (same keys as localuser, if user exists)
-  ansible.builtin.copy:
-    src: authorized_keys/localuser
-    dest: /home/subodev/.ssh/authorized_keys
-    owner: subodev
-    group: subodev
-    mode: "0400"
   when: subodev_exists | bool
 
 # sshd_config — skipped on dev workstations (matches legacy DEV_WORKSTATION_CHECK).
