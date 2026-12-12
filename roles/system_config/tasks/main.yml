@@ -197,6 +197,7 @@
 
 # --- Cockpit ---
 - name: Deploy /etc/cockpit/disallowed-users
+  when: not (is_proxmox_host | bool)
   ansible.builtin.copy:
     src: disallowed-users
     dest: /etc/cockpit/disallowed-users
