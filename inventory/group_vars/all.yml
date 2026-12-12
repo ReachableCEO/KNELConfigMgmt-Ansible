@@ -152,7 +152,6 @@ packages_install:
 packages_physical_host:
   - i7z
   - thermald
-  - cpufrequtils
   - linux-cpupower
 
 # Packages installed only on KVM/libvirt guests.
